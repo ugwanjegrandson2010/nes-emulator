@@ -1,9 +1,10 @@
 # MilliEmu — a multi-system emulator for Android
 
-MilliEmu is an Android emulator **hub** with five built-in emulation cores written in plain Java
-with no third-party code. NES and Game Boy have the broadest test coverage; treat GBA, Nintendo DS,
-and SNES as experimental. A separate, clearly labeled Dreamcast handoff opens single-file disc
-images in an installed Flycast app. MilliEmu does not embed Flycast or claim it as a built-in core.
+MilliEmu is an Android emulator **hub** with five console emulation cores and one PC-game runtime,
+all written in plain Java with no third-party code. NES and Game Boy have the broadest test
+coverage; treat GBA, Nintendo DS, SNES and GameMaker as experimental. A separate, clearly labeled
+Dreamcast handoff opens single-file disc images in an installed Flycast app. MilliEmu does not
+embed Flycast or claim it as a built-in core.
 
 | Core or handoff | Systems | Files |
 | --- | --- | --- |
@@ -12,6 +13,7 @@ images in an installed Flycast app. MilliEmu does not embed Flycast or claim it 
 | `gba` | Game Boy Advance | `.gba` |
 | `nds` | Nintendo DS (2D; homebrew and optional KEY1 decryption) | `.nds` |
 | `sfc` | Super Nintendo | `.sfc`, `.smc` |
+| `gm` | GameMaker: Studio 1.x PC games (2D, partial VM) | `data.win` |
 | `DreamcastHandoff` (external) | Dreamcast through Flycast | `.chd`, `.cdi`, `.zip`, `.7z` |
 
 ![Nova the Squirrel running](artifacts/nova-f1200.png)
@@ -127,6 +129,29 @@ fills a map and enables BG1 — the core renders exactly the expected 50 % white
 which proves the CPU → VRAM → PPU → framebuffer path. Public PeterLemon demos boot and run too,
 though their text screens are not pixel-exact.
 
+### GameMaker 1.x core
+
+GameMaker games are not console ROMs. A GameMaker: Studio 1.x game ships as a `data.win` file that
+contains its GML bytecode, rooms, objects, sprites, texture pages and audio. The `gm` core reads
+that container directly and interprets the bytecode on a small GML VM; no Windows runner, native
+library or Wine is involved.
+
+| Area | Status |
+| --- | --- |
+| `FORM`/`GEN8` container, string table, absolute pointer lists | Complete for bytecode 15 and 16 (GameMaker: Studio 1.4) |
+| GML VM: stack ops, arithmetic, comparisons/branches, locals, globals, instance and builtin variables | Complete |
+| Instances, rooms, Create/Step/Alarm/Draw/Room-start events, instance creation and destruction | Complete |
+| Script functions and a curated set of builtin functions (draw, maths, strings, input, rooms, instances) | Implemented subset |
+| Sprites, backgrounds, tiles, texture page items and PNG texture pages, scaled/rotated/alpha blitted | Complete |
+| Rooms with views, background colour, depths and draw order | Complete |
+| Save states (room, instances, variables, RNG) | Complete |
+| Surfaces, shaders, fonts/`draw_text`, audio, timelines, particles, physics, collisions, Data Structures, file I/O | **Not implemented** (see limitations) |
+
+The parser is validated against a hand-built `data.win` fixture in the test suite: absolute
+pointers, chunk lengths, bytecode blobs, reference chains and texture blobs are all real, and the
+fixture's GML exercises variables, a script call, a comparison branch, room boot and `draw_self`.
+The test asserts the resulting pixels, not just the parse.
+
 ### Built-in cores that could be added next
 
 The hub only needs one new `EmulatorCore` per system; nothing in the UI changes. In rough order of
@@ -148,8 +173,8 @@ effort versus payoff for a Java, dependency-free codebase:
 Native Game Boy Color support is already built into `gb`. Dreamcast is not a built-in core: see
 [Dreamcast external handoff](#dreamcast-external-handoff) for the integration boundary.
 
-All five built-in cores are plain Java 8 with zero dependencies, so the exact sources compile for
-Android and for the JVM test harness.
+All five console cores and the GameMaker runtime are plain Java 8 with zero dependencies, so the
+exact sources compile for Android and for the JVM test harness.
 
 ## Prerequisites
 
@@ -187,7 +212,8 @@ the debug build in that case.
 
 On the device:
 
-1. Select **Open ROM…** and pick a `.nes`, `.gb`, `.gbc`, `.gba`, `.nds`, `.sfc`, or `.smc` file.
+1. Select **Open ROM…** and pick a `.nes`, `.gb`, `.gbc`, `.gba`, `.nds`, `.sfc`, or `.smc` file,
+   or a GameMaker `data.win` file.
    MilliEmu chooses the core from the file extension. The gamepad appears over the video, and
    `Save` / `Load` write a state file next to the app's private data.
 2. For an encrypted retail `.nds` image, select **Import DS ARM7 BIOS…** once and choose an
@@ -277,6 +303,15 @@ not yet finish that ROM's full suite — see the limitations.
   core. Older states still load but leave SRAM unchanged because they don't contain it.
 - **SNES save states** — restore work RAM, cartridge SRAM, and CPU registers into a fresh core.
 
+**GameMaker 1.x**
+
+- The fixture `data.win` parses as bytecode 15 with its room, object, sprite and texture page.
+- Booting the room creates the authored instance; Step runs, calls a user script, writes instance
+  and builtin variables, and takes a comparison branch that clamps the instance at the room edge.
+- Draw calls `draw_self`, and the test checks the exact ARGB pixel in the framebuffer.
+- A save-state round trip restores the room, instance variables and VM position.
+- A bytecode-17 file is rejected instead of being misread.
+
 **Dreamcast handoff**
 
 - Pure-JVM checks cover case-insensitive recognition of self-contained and multipart image names,
@@ -294,7 +329,12 @@ java -cp build/classes:/tmp GbDump game.gb out.png 300
 javac -cp build/classes -d /tmp tools/NdsRun.java
 java -cp build/classes:/tmp NdsRun game.nds 120 out.png
 java -cp build/classes:/tmp NdsRun encrypted.nds 120 out.png BIOS7_PATH
+javac -cp build/classes -d /tmp tools/GmRun.java
+java -cp build/classes:/tmp GmRun data.win 120 gm-frame.png
 ```
+
+`GmRun` prints the GameMaker container summary and, if a game stops, the exact missing GML
+function or opcode — that is the fastest way to see what a particular title still needs.
 
 Replace `BIOS7_PATH` with the path to your exactly 16 KiB ARM7 BIOS dump.
 
@@ -434,6 +474,23 @@ creates an `EmulatorCore`.
 - **Timing is per-scanline**, not cycle-exact, so raster tricks that depend on exact dot timing
   will differ.
 - **Verified with hand-written and public demo ROMs**, not with commercial cartridges.
+
+### GameMaker 1.x
+
+- **Undertale does not run end-to-end yet.** Its data file parses, but the game immediately needs
+  features this runtime does not implement: surfaces (every room transition and most menus),
+  shaders, the `FONT`-based `draw_text` family, audio, Data Structures (`ds_map`, `ds_list`),
+  collisions, and `with` over `all`. These fail with a message naming the missing function rather
+  than a silent wrong frame. The core is a working GML VM and 2D renderer, not a finished
+  GameMaker runner.
+- **GameMaker 2 and YYC builds are rejected.** Only GameMaker: Studio 1.x bytecode 15/16 is read;
+  the container layout differs in later releases and a YYC build has no bytecode at all.
+- **One step per host frame.** GameMaker games commonly run at 30 or 60 steps per second; room
+  speed is used for time and alarm maths, but the host does not yet accumulate fractional steps.
+- **No audio, no collisions, no surfaces, no shaders, no text, no file persistence.** Save states
+  cover the VM and instance state only.
+- **Verified with synthetic GML, not with a commercial game.** No Undertale, Deltarune or other
+  commercial `data.win` is bundled or tested; supply your own lawfully obtained game data.
 
 ### Dreamcast external handoff
 

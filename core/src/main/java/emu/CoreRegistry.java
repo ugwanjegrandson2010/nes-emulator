@@ -1,6 +1,7 @@
 package emu;
 
 import emu.gb.GbCore;
+import emu.gm.GmCore;
 import emu.gba.GbaCore;
 import emu.nds.NdsCore;
 import emu.nes.NesCore;
@@ -73,6 +74,12 @@ public final class CoreRegistry {
             @Override
             public EmulatorCore create() {
                 return new NdsCore();
+            }
+        });
+        register("win", "GameMaker 1.x", new Factory() {
+            @Override
+            public EmulatorCore create() {
+                return new GmCore();
             }
         });
     }

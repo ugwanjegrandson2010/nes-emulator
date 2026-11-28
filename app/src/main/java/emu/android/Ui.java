@@ -43,6 +43,9 @@ final class Ui {
         if (name.contains("dreamcast")) {
             return 0xFFFF8C42;
         }
+        if (name.contains("gamemaker")) {
+            return 0xFFB48CFF;
+        }
         return ACCENT;
     }
 

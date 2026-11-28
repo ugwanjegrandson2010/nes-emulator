@@ -1,6 +1,10 @@
 package emu.test;
 
+import emu.CoreRegistry;
 import emu.DreamcastHandoff;
+import emu.gm.GmCore;
+import emu.gm.GmData;
+import emu.gm.GmMachine;
 import emu.gb.GbApu;
 import emu.gb.GbCartridge;
 import emu.gb.GbCore;
@@ -71,6 +75,7 @@ public final class TestRunner {
         cgbDoubleSpeed();
         cgbVramDma();
         externalDreamcastHandoff();
+        gameMakerRuntime();
         gbLcdOffYields();
         gbMappers();
         gbApuOutput();
@@ -838,6 +843,92 @@ public final class TestRunner {
         check("Dreamcast handoff does not expose its extension list for mutation",
                 Arrays.equals(DreamcastHandoff.selfContainedExtensions(),
                         new String[]{"chd", "cdi", "zip", "7z"}));
+    }
+
+    private static void gameMakerRuntime() throws Exception {
+        byte[] rom = GmFixture.build();
+        GmCore core = new GmCore();
+        core.loadRom(rom);
+        GmData data = core.data();
+        check("GameMaker: data.win parses as bytecode 15 with one room, object, sprite and texture",
+                data.bytecodeVersion == 15 && data.rooms.length == 1 && data.objects.length == 1
+                        && data.sprites.length == 1 && data.textures.length == 1
+                        && data.roomOrder.length == 1 && data.roomOrder[0] == 0,
+                "rooms=" + data.rooms.length + " objects=" + data.objects.length
+                        + " sprites=" + data.sprites.length + " textures=" + data.textures.length);
+
+        check("GameMaker: the room instantiates its object at the authored position",
+                core.width() == 160 && core.height() == 120
+                        && core.machine().instances().size() == 1
+                        && core.machine().instances().get(0).x == 20
+                        && core.machine().instances().get(0).y == 30,
+                core.machine().instances().size() + " instances");
+
+        GmMachine.Instance instance = core.machine().instances().get(0);
+        core.stepFrame();
+        check("GameMaker: Step runs, calls a user script and writes builtin and instance variables",
+                GMclose(instance.x, 22) && GMclose(GmMachine.toNumber(instance.variables.get("spins")), 1)
+                        && core.error() == null,
+                "x=" + instance.x + " spins=" + instance.variables.get("spins")
+                        + " error=" + core.error());
+
+        int pixel = core.framebuffer()[30 * core.width() + 20];
+        check("GameMaker: Draw runs draw_self and blits the sprite to the framebuffer",
+                pixel == 0xFFC82828, String.format("pixel=%08X", pixel));
+
+        for (int i = 0; i < 80; i++) {
+            core.stepFrame();
+        }
+        check("GameMaker: a comparison branch clamps the moving instance inside the room",
+                instance.x > 20 && instance.x <= 100 && core.framebuffer()[30 * core.width() + (int) instance.x] == 0xFFC82828,
+                "x=" + instance.x + " error=" + core.error());
+
+        instance.x = 40; // keep the snapshot clear of the room-edge clamp
+        instance.variables.put("spins", 7.0);
+        byte[] state = core.saveState();
+        double savedX = instance.x;
+        double savedSpins = GmMachine.toNumber(instance.variables.get("spins"));
+        core.stepFrame();
+        double movedX = instance.x;
+        core.loadState(state);
+        core.stepFrame();
+        check("GameMaker: save state restores the room, instance variables and VM position",
+                GMclose(movedX, savedX + 2)
+                        && GMclose(instance.x, savedX + 2)
+                        && GMclose(GmMachine.toNumber(instance.variables.get("spins")), savedSpins + 1),
+                "saved x=" + savedX + " moved=" + movedX + " restored=" + instance.x);
+
+        byte[] unsupported = rom.clone();
+        int gen8 = indexOf(unsupported, "GEN8".getBytes(StandardCharsets.US_ASCII));
+        unsupported[gen8 + 9] = 17; // bytecode version byte, after "GEN8" + length + flags
+        boolean rejected = false;
+        try {
+            new GmCore().loadRom(unsupported);
+        } catch (IOException expected) {
+            rejected = true;
+        }
+        check("GameMaker: a GameMaker 2 bytecode file is rejected with a clear error", rejected);
+
+        check("GameMaker: the hub registers .win files with the GameMaker core",
+                CoreRegistry.createForFileName("data.win") instanceof GmCore
+                        && "GameMaker 1.x".equals(CoreRegistry.coreNameFor("win")));
+    }
+
+    private static boolean GMclose(double a, double b) {
+        return Math.abs(a - b) < 0.0001;
+    }
+
+    private static int indexOf(byte[] haystack, byte[] needle) {
+        outer:
+        for (int i = 0; i + needle.length <= haystack.length; i++) {
+            for (int j = 0; j < needle.length; j++) {
+                if (haystack[i + j] != needle[j]) {
+                    continue outer;
+                }
+            }
+            return i;
+        }
+        return -1;
     }
 
     private static byte[] cgbProgram(byte... program) throws IOException {

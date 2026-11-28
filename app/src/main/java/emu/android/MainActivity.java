@@ -65,6 +65,7 @@ public final class MainActivity extends Activity {
         addCoreChip(cores, "GB / GBC", Ui.coreColor("game boy"));
         addCoreChip(cores, "GBA", Ui.coreColor("advance"));
         addCoreChip(cores, "NDS", Ui.coreColor("ds"));
+        addCoreChip(cores, "GameMaker", Ui.coreColor("gamemaker"));
         addCoreChip(cores, "Dreamcast*", Ui.coreColor("dreamcast"));
 
         HorizontalScrollView coreScroll = new HorizontalScrollView(this);
@@ -125,7 +126,8 @@ public final class MainActivity extends Activity {
         recentLabel.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 10));
         root.addView(recentLabel);
 
-        emptyHint = Ui.text(this, "No ROMs yet — open a .nes, .gb, .gbc, .gba, .nds, .sfc or .smc file to start.\n\n"
+        emptyHint = Ui.text(this, "No ROMs yet — open a .nes, .gb, .gbc, .gba, .nds, .sfc or .smc ROM, "
+                + "or a GameMaker data.win file, to start.\n\n"
                 + "Dreamcast .chd, .cdi, .zip and .7z images open in Flycast.\n\n"
                 + "Everything runs locally: no network, no accounts, no ads.", 14, Ui.TEXT_DIM, false);
         emptyHint.setPadding(Ui.dp(this, 4), 0, Ui.dp(this, 4), 0);

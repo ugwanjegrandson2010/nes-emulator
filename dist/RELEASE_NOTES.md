@@ -12,8 +12,12 @@ These changes are on `main` but are **not** in `MilliEmu-1.3.apk`.
   ARM7 BIOS dump. No vendor BIOS or commercial ROM is bundled.
 - An explicit external Dreamcast handoff for `.chd`, `.cdi`, `.zip`, and `.7z` images. It opens
   an installed Flycast app; it does not embed a Dreamcast core.
-- Regression checks for CGB conformance, legacy DMG save migration, DS KEY1 vectors, and Dreamcast
-  handoff metadata.
+- A GameMaker: Studio 1.x runtime (`gm`, `data.win`): `FORM`/`GEN8` chunk parser, GML bytecode 15/16
+  interpreter, instances, rooms, events, sprite/background/tile rendering and save states. It is a
+  working VM foundation, not a finished GameMaker runner — surfaces, shaders, fonts/text, audio,
+  collisions and Data Structures are not implemented, so Undertale itself does not run end-to-end.
+- Regression checks for CGB conformance, legacy DMG save migration, DS KEY1 vectors, Dreamcast
+  handoff metadata, and the GameMaker parser/VM/renderer.
 
 ### Fixed
 
@@ -25,9 +29,9 @@ These changes are on `main` but are **not** in `MilliEmu-1.3.apk`.
 
 ### Verification
 
-- The dependency-free JVM suite reports **106 passed, 0 failed**.
+- The dependency-free JVM suite reports **114 passed, 0 failed**.
 - `:app:assembleDebug` and `:app:assembleRelease` succeed with Gradle 8.7, Android Gradle Plugin
-  8.4.0, JDK 17, and SDK 34. The 297,159-byte debug APK contains no native libraries and declares
+  8.4.0, JDK 17, and SDK 34. The 421,504-byte debug APK contains no native libraries and declares
   no app permissions; the release APK is signed with the committed `CN=MilliEmu` key.
 - An upstream parallel-dc headless suite passed during research; MilliEmu does not ship that core.
 - No on-device Android run or commercial-game compatibility test was performed. The release APK
