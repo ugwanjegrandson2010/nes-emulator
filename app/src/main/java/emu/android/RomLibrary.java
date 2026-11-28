@@ -6,6 +6,11 @@ import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.net.Uri;
 import android.provider.OpenableColumns;
+import android.util.AtomicFile;
+
+import emu.nds.NdsCore;
+
+import java.io.DataInputStream;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -122,6 +127,51 @@ public final class RomLibrary {
             }
         }
         return result;
+    }
+
+    public void importDsBios(Uri uri) throws IOException {
+        byte[] bios = new byte[NdsCore.ARM7_BIOS_SIZE];
+        try (InputStream in = context.getContentResolver().openInputStream(uri)) {
+            if (in == null) {
+                throw new IOException("could not open the selected BIOS file");
+            }
+            new DataInputStream(in).readFully(bios);
+            if (in.read() != -1) {
+                throw new IOException("the ARM7 BIOS dump must be exactly 16 KiB");
+            }
+        } catch (java.io.EOFException e) {
+            throw new IOException("the ARM7 BIOS dump must be exactly 16 KiB", e);
+        }
+        AtomicFile file = dsBiosFile();
+        FileOutputStream out = file.startWrite();
+        try {
+            out.write(bios);
+            file.finishWrite(out);
+        } catch (IOException e) {
+            file.failWrite(out);
+            throw e;
+        }
+    }
+
+    public byte[] readDsBios() throws IOException {
+        AtomicFile file = dsBiosFile();
+        try (DataInputStream in = new DataInputStream(file.openRead())) {
+            byte[] bios = new byte[NdsCore.ARM7_BIOS_SIZE];
+            in.readFully(bios);
+            if (in.read() != -1) {
+                throw new IOException("the saved ARM7 BIOS dump must be exactly 16 KiB");
+            }
+            return bios;
+        } catch (java.io.FileNotFoundException e) {
+            if (file.getBaseFile().exists()) {
+                throw e;
+            }
+            return null;
+        }
+    }
+
+    private AtomicFile dsBiosFile() {
+        return new AtomicFile(new File(context.getFilesDir(), "bios7.bin"));
     }
 
     public File stateFileFor(File rom) {

@@ -13,7 +13,7 @@ public final class NdsRun {
 
     public static void main(String[] args) throws Exception {
         if (args.length < 1) {
-            System.out.println("usage: NdsRun <rom.nds> [frames] [out.png]");
+            System.out.println("usage: NdsRun <rom.nds> [frames] [out.png] [bios7.bin]");
             return;
         }
         byte[] rom = Files.readAllBytes(Paths.get(args[0]));
@@ -21,7 +21,7 @@ public final class NdsRun {
         String out = args.length > 2 ? args[2] : "artifacts/nds-screen.png";
 
         NdsCore core = new NdsCore();
-        core.loadRom(rom);
+        core.loadRom(rom, args.length > 3 ? Files.readAllBytes(Paths.get(args[3])) : null);
         System.out.println(core.cartridgeInfo());
 
         if (System.getenv("NDS_STEPS") != null) {

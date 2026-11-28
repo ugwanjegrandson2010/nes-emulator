@@ -13,6 +13,7 @@ import android.widget.Toast;
 
 import emu.CoreRegistry;
 import emu.EmulatorCore;
+import emu.nds.NdsCore;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -54,7 +55,12 @@ public final class EmulatorActivity extends Activity implements EmulatorView.Lis
             return;
         }
         try {
-            core.loadRom(readFile(romFile));
+            byte[] rom = readFile(romFile);
+            if (core instanceof NdsCore) {
+                ((NdsCore) core).loadRom(rom, library.readDsBios());
+            } else {
+                core.loadRom(rom);
+            }
         } catch (IOException e) {
             toast("Could not load ROM: " + e.getMessage());
             finish();

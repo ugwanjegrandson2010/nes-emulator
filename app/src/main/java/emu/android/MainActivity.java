@@ -23,6 +23,7 @@ import java.util.List;
 public final class MainActivity extends Activity {
 
     private static final int REQUEST_OPEN = 1001;
+    private static final int REQUEST_DS_BIOS = 1002;
 
     private RomLibrary library;
     private LinearLayout recentList;
@@ -74,11 +75,17 @@ public final class MainActivity extends Activity {
         open.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                pickRom();
+                pickFile(REQUEST_OPEN);
             }
         });
         root.addView(open, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 54)));
+
+        Button bios = new Button(this);
+        bios.setText("Import DS ARM7 BIOS…");
+        bios.setAllCaps(false);
+        bios.setOnClickListener(v -> pickFile(REQUEST_DS_BIOS));
+        root.addView(bios);
 
         root.addView(Ui.spacer(this, 22));
 
@@ -208,12 +215,12 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void pickRom() {
+    private void pickFile(int requestCode) {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
         try {
-            startActivityForResult(intent, REQUEST_OPEN);
+            startActivityForResult(intent, requestCode);
         } catch (RuntimeException e) {
             toast("No file picker available on this device");
         }
@@ -222,10 +229,22 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQUEST_OPEN || resultCode != RESULT_OK || data == null || data.getData() == null) {
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
             return;
         }
         Uri uri = data.getData();
+        if (requestCode == REQUEST_DS_BIOS) {
+            try {
+                library.importDsBios(uri);
+                toast("ARM7 BIOS imported. You can now open an encrypted DS ROM.");
+            } catch (IOException e) {
+                toast("Could not import the ARM7 BIOS: " + e.getMessage());
+            }
+            return;
+        }
+        if (requestCode != REQUEST_OPEN) {
+            return;
+        }
         String displayName = RomLibrary.displayName(this, uri);
         if (!CoreRegistry.isSupported(displayName)) {
             toast("Unsupported file type. Supported: " + supportedCoreList());

@@ -16,6 +16,7 @@ public final class NdsCore implements EmulatorCore {
 
     private static final int STATE_MAGIC = 0x4E445330;  // "NDS0"
     private static final int STATE_VERSION = 1;
+    public static final int ARM7_BIOS_SIZE = 16 * 1024;
 
     private NdsMachine machine;
     private NdsCartridge cartridge;
@@ -34,7 +35,12 @@ public final class NdsCore implements EmulatorCore {
 
     @Override
     public void loadRom(byte[] rom) throws IOException {
-        NdsCartridge parsed = NdsCartridge.load(rom);
+        loadRom(rom, null);
+    }
+
+    /** Loads an NDS ROM, using a caller-provided 16 KiB ARM7 BIOS for KEY1 when needed. */
+    public void loadRom(byte[] rom, byte[] arm7Bios) throws IOException {
+        NdsCartridge parsed = NdsCartridge.load(rom, arm7Bios);
         cartridge = parsed;
         machine = new NdsMachine(parsed);
         java.util.Arrays.fill(stacked, 0xFF000000);

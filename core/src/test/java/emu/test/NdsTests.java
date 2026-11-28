@@ -39,6 +39,7 @@ public final class NdsTests {
         armSoftwareInterrupt(reporter);
         armInterruptDispatch(reporter);
         dsCartridgeHeader(reporter);
+        dsSecureArea(reporter);
         dsMemoryMap(reporter);
         dsTextBackground(reporter);
         dsSecondScreen(reporter);
@@ -650,21 +651,57 @@ public final class NdsTests {
                         && core.cartridge().arm9RamAddress == 0x02000000,
                 core.cartridgeInfo());
 
-        boolean rejected = false;
-        try {
-            byte[] garbage = new byte[0x1000];
-            for (int i = 0; i < garbage.length; i++) {
-                garbage[i] = (byte) (i * 73 + 17);
-            }
-            write32(garbage, 0x20, 0x200);
-            write32(garbage, 0x24, 0x02000000);
-            write32(garbage, 0x28, 0x02000000);
-            write32(garbage, 0x2C, 0x400);
-            new NdsCore().loadRom(garbage);
-        } catch (java.io.IOException e) {
-            rejected = true;
+    }
+
+    private static void dsSecureArea(Reporter reporter) throws Exception {
+        // Known-answer vector from GBATEK's algorithm and a synthetic BIOS table.
+        byte[] bios = new byte[0x4000];
+        for (int i = 0; i < bios.length; i++) {
+            bios[i] = (byte) (i * 73 + (i >> 4) * 19);
         }
-        check(reporter, "DS cartridge: encrypted retail image refused", rejected, "no exception");
+        byte[] rom = new byte[0x4800];
+        write32(rom, 0x0C, 0x54534554); // TEST
+        write32(rom, 0x20, 0x4000);
+        write32(rom, 0x24, 0x02000008);
+        write32(rom, 0x28, 0x02000000);
+        write32(rom, 0x2C, 0x800);
+        write32(rom, 0x4000, 0xA6C5D47E);
+        write32(rom, 0x4004, 0x2F79B639);
+        write32(rom, 0x4008, 0x3578B968);
+        write32(rom, 0x400C, 0x76457797);
+        for (int i = 0x4010; i < 0x4800; i += 8) {
+            write32(rom, i, 0xB14A13C0);
+            write32(rom, i + 4, 0x0926048C);
+        }
+        NdsCore core = new NdsCore();
+        check(reporter, "DS KEY1: encrypted image requires ARM7 BIOS",
+                secureAreaError(core, rom, null).contains("supply a 16 KiB"), "");
+        check(reporter, "DS KEY1: wrong BIOS does not boot garbage",
+                secureAreaError(core, rom, new byte[0x4000]).contains("verification failed"), "");
+        byte[] original = rom.clone();
+        core.loadRom(rom, bios);
+        core.stepFrame();
+        check(reporter, "DS KEY1: decrypted ARM9 boot code runs without modifying the ROM",
+                core.machine().cpu9.r[0] == 42 && java.util.Arrays.equals(original, rom)
+                && core.machine().bus9.read32(0x02000000) == 0xE7FFDEFF
+                && core.machine().bus9.read32(0x020007FC) == 0, "");
+        write32(rom, 0x4000, 0xE7FFDEFF);
+        write32(rom, 0x4004, 0xE7FFDEFF);
+        write32(rom, 0x4008, 0xE3A0002A); // MOV r0, #42
+        write32(rom, 0x400C, 0xEAFFFFFE); // B .
+        core.loadRom(rom);
+        core.stepFrame();
+        check(reporter, "DS KEY1: pre-decrypted image still loads without BIOS",
+                core.machine().cpu9.r[0] == 42, "");
+    }
+
+    private static String secureAreaError(NdsCore core, byte[] rom, byte[] bios) {
+        try {
+            core.loadRom(rom, bios);
+            return "";
+        } catch (java.io.IOException e) {
+            return e.getMessage();
+        }
     }
 
     private static void dsMemoryMap(Reporter reporter) throws Exception {

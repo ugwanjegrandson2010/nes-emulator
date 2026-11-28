@@ -2,16 +2,13 @@ package emu.nds;
 
 import java.io.IOException;
 
-/**
- * An NDS ROM image: header parsing and the two program images. Retail cartridges store the first
- * part of the ARM9 binary encrypted with the KEY1 stream cipher; that decryption needs Nintendo's
- * Blowfish tables, so this core loads plain (homebrew/unencrypted) images and detects the rest.
- */
+/** An NDS cartridge header and its ARM9 and ARM7 boot images. */
 public final class NdsCartridge {
 
     public static final int HEADER_SIZE = 0x200;
 
     public final byte[] rom;
+    private final byte[] secureArea;
     public final String title;
     public final String gameCode;
     public final String makerCode;
@@ -26,7 +23,7 @@ public final class NdsCartridge {
     public final int arm7Size;
     public final int bannerOffset;
 
-    private NdsCartridge(byte[] rom) {
+    private NdsCartridge(byte[] rom, byte[] arm7Bios) throws IOException {
         this.rom = rom;
         this.title = ascii(rom, 0x00, 12).trim();
         this.gameCode = ascii(rom, 0x0C, 4);
@@ -40,70 +37,44 @@ public final class NdsCartridge {
         this.arm7RamAddress = read32(rom, 0x38);
         this.arm7Size = read32(rom, 0x3C);
         this.bannerOffset = read32(rom, 0x68);
+        String error = validate();
+        if (error != null) {
+            throw new IOException(error);
+        }
+        this.secureArea = NdsSecureArea.prepare(rom, arm9RomOffset, arm7Bios);
     }
 
     public static NdsCartridge load(byte[] data) throws IOException {
-        if (data.length < HEADER_SIZE) {
-            throw new IOException("not a DS ROM: image is shorter than the 512 byte header");
-        }
-        NdsCartridge cartridge = new NdsCartridge(data);
-        if (cartridge.validate() != null) {
-            throw new IOException(cartridge.validate());
-        }
-        return cartridge;
+        return load(data, null);
     }
 
-    /** Returns a human readable reason the image cannot be loaded, or null when it looks usable. */
-    public String validate() {
-        if (arm9Size <= 0 || arm9RomOffset <= 0) {
+    public static NdsCartridge load(byte[] data, byte[] arm7Bios) throws IOException {
+        if (data == null || data.length < HEADER_SIZE) {
+            throw new IOException("not a DS ROM: image is shorter than the 512 byte header");
+        }
+        return new NdsCartridge(data, arm7Bios);
+    }
+
+    private String validate() {
+        if (arm9Size <= 0 || arm9RomOffset < HEADER_SIZE) {
             return "not a DS ROM: the ARM9 program image is missing from the header";
         }
-        if ((long) arm9RomOffset + (long) arm9Size > rom.length) {
+        if ((long) arm9RomOffset + arm9Size > rom.length) {
             return "corrupt DS ROM: the ARM9 image runs past the end of the file";
         }
-        if (arm7Size > 0 && (long) arm7RomOffset + (long) arm7Size > rom.length) {
-            return "corrupt DS ROM: the ARM7 image runs past the end of the file";
-        }
-        if (likelyEncrypted()) {
-            return "encrypted retail DS ROM: this core runs unencrypted (homebrew) images only";
+        if (arm7Size < 0 || (arm7Size > 0 && (arm7RomOffset < HEADER_SIZE
+                || (long) arm7RomOffset + arm7Size > rom.length))) {
+            return "corrupt DS ROM: invalid ARM7 image bounds";
         }
         return null;
     }
 
-    /**
-     * Retail images start the ARM9 binary with an encrypted secure-area block, which decodes as
-     * high-entropy garbage. Unencrypted images start with a branch or a NOP-like prologue.
-     */
-    public boolean likelyEncrypted() {
-        int start = arm9RomOffset;
-        if (start + 0x800 > rom.length) {
-            return false;
-        }
-        int first = read32(rom, start);
-        int topByte = (first >>> 24) & 0xFF;
-        if (topByte == 0xEA || topByte == 0xEB || topByte == 0xE9 || topByte == 0xE8) {
-            return false;
-        }
-        if ((first & 0x0E000000) == 0x0A000000) {
-            return false;
-        }
-        // No branch: encrypted blocks are near-random bytes, real code has a much flatter spread.
-        int[] histogram = new int[256];
-        int samples = Math.min(512, rom.length - start);
-        for (int i = 0; i < samples; i++) {
-            histogram[rom[start + i] & 0xFF]++;
-        }
-        int distinct = 0;
-        for (int count : histogram) {
-            if (count != 0) {
-                distinct++;
-            }
-        }
-        return distinct > 210;
-    }
-
     public byte[] arm9Image() {
-        return slice(arm9RomOffset, arm9Size);
+        byte[] image = slice(arm9RomOffset, arm9Size);
+        if (secureArea != null) {
+            System.arraycopy(secureArea, 0, image, 0, Math.min(image.length, secureArea.length));
+        }
+        return image;
     }
 
     public byte[] arm7Image() {
