@@ -183,10 +183,14 @@ public final class GbPpu {
         } else {
             newMode = 1;
         }
-        if (lineDot == 252 && ly < HEIGHT) {
+        boolean startsHblank = lineDot == 252 && ly < HEIGHT;
+        if (startsHblank) {
             renderLine(ly);
         }
         setMode(newMode);
+        if (startsHblank && machine.colorMode) {
+            machine.onHblank();
+        }
     }
 
     private void setMode(int next) {

@@ -26,6 +26,7 @@ public final class GbMachine {
     private int wramBank;
     private boolean doubleSpeed;
     private boolean speedSwitchArmed;
+    private final GbVramDma vramDma = new GbVramDma();
     final byte[] hram = new byte[0x7F];
     int ie;
     int ifRegister;
@@ -76,6 +77,7 @@ public final class GbMachine {
         wramBank = 0;
         doubleSpeed = false;
         speedSwitchArmed = false;
+        vramDma.reset();
         ppu.reset();
         apu.reset();
         cpu.reset();
@@ -91,12 +93,21 @@ public final class GbMachine {
         frameCycles = 0;
         int frameBudget = GbPpu.DOTS_PER_LINE * GbPpu.LINES;
         while (!ppu.frameReady && frameCycles < frameBudget) {
-            cpu.step();
+            int stall = vramDma.takeStallDots();
+            if (stall != 0) {
+                tick(doubleSpeed ? stall * 2 : stall);
+            } else {
+                cpu.step();
+            }
         }
         if (!ppu.isLcdOn()) {
             java.util.Arrays.fill(ppu.framebuffer, colorMode ? 0xFFFFFFFF : GbPpu.rgbFor(0));
         }
         frameCount++;
+    }
+
+    void onHblank() {
+        vramDma.onHblank(this);
     }
 
     void requestInterrupt(int bit) {
@@ -297,6 +308,7 @@ public final class GbMachine {
                 return colorMode ? ppu.readPalette(address) : 0xFF;
             case 0xFF70: return colorMode ? 0xF8 | wramBank : 0xFF;
             case 0xFF50: return 0xFF;
+            case 0xFF55: return colorMode ? vramDma.status() : 0xFF;
             default:
                 if (address >= 0xFF10 && address <= 0xFF3F) {
                     return apu.readRegister(address);
@@ -368,6 +380,9 @@ public final class GbMachine {
                 return;
             case 0xFF4F:
                 if (colorMode) ppu.vramBank = value & 1;
+                return;
+            case 0xFF51: case 0xFF52: case 0xFF53: case 0xFF54: case 0xFF55:
+                if (colorMode) vramDma.write(this, address, value);
                 return;
             case 0xFF68: case 0xFF69: case 0xFF6A: case 0xFF6B:
                 if (colorMode) ppu.writePalette(address, value);
@@ -442,6 +457,7 @@ public final class GbMachine {
             out.writeByte(wramBank);
             out.writeBoolean(doubleSpeed);
             out.writeBoolean(speedSwitchArmed);
+            vramDma.saveState(out);
         }
     }
 
@@ -483,6 +499,7 @@ public final class GbMachine {
             wramBank = in.readUnsignedByte() & 7;
             doubleSpeed = in.readBoolean();
             speedSwitchArmed = in.readBoolean();
+            vramDma.loadState(in);
         }
         ppu.frameReady = false;
     }

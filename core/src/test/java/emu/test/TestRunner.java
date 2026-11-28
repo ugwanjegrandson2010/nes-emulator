@@ -67,6 +67,7 @@ public final class TestRunner {
         cgbPictureUnit();
         cgbBankedState();
         cgbDoubleSpeed();
+        cgbVramDma();
         gbLcdOffYields();
         gbMappers();
         gbApuOutput();
@@ -791,15 +792,52 @@ public final class TestRunner {
         short[] samples = new short[2048];
         int normalSamples = normal.readAudio(samples, 0, samples.length);
         int fastSamples = fast.readAudio(samples, 0, samples.length);
+        normal.machine().write(0xFF04, 0);
+        fast.machine().write(0xFF04, 0);
+        normal.stepFrame();
+        fast.stepFrame();
         check("Game Boy Color double speed: CPU divider advances twice as fast at the same LCD/APU rate",
                 normal.machine().read(0xFF4D) == 0x7E && normal.machine().read(0xFF44) == 144
                 && normalSamples > 0 && Math.abs(normalSamples - fastSamples) <= 1
-                && fast.machine().read(0xFF04) <= 1);
+                && normal.machine().read(0xFF04) == 0x12 && fast.machine().read(0xFF04) == 0x24);
         GbCore restored = new GbCore();
         restored.loadRom(image);
         restored.loadState(fast.saveState());
         check("Game Boy Color state: double-speed mode survives a fresh load",
                 restored.machine().read(0xFF4D) == 0xFE);
+    }
+
+    private static void cgbVramDma() throws IOException {
+        byte[] image = cgbProgram((byte) 0x18, (byte) 0xFE); // JR -2
+        GbCore core = new GbCore();
+        core.loadRom(image);
+        GbMachine gb = core.machine();
+        for (int i = 0; i < 64; i++) gb.write(0xC000 + i, 0x40 + i);
+        gb.write(0xFF4F, 1);
+        gb.write(0xFF51, 0xC0);
+        gb.write(0xFF52, 0x0F);
+        gb.write(0xFF53, 0x1E);
+        gb.write(0xFF54, 0x0F);
+        gb.write(0xFF55, 0);
+        check("Game Boy Color GDMA: aligned 16-byte copy into the selected VRAM bank",
+                gb.read(0x9E00) == 0x40 && gb.read(0x9E0F) == 0x4F && gb.read(0xFF55) == 0xFF);
+        gb.write(0xFF4F, 0);
+        check("Game Boy Color GDMA: the other VRAM bank is untouched", gb.read(0x9E00) == 0);
+
+        gb.write(0xFF4F, 1);
+        gb.write(0xFF55, 0x81);
+        check("Game Boy Color HDMA: transfers wait for HBlank", gb.read(0x9E10) == 0 && gb.read(0xFF55) == 1);
+        GbCore restored = new GbCore();
+        restored.loadRom(image);
+        restored.loadState(core.saveState());
+        restored.stepFrame();
+        GbMachine copy = restored.machine();
+        check("Game Boy Color HDMA: restored transfer finishes during visible scanlines",
+                copy.read(0x9E10) == 0x50 && copy.read(0x9E2F) == 0x6F && copy.read(0xFF55) == 0xFF);
+        gb.write(0xFF55, 0);
+        core.stepFrame();
+        check("Game Boy Color HDMA: cancelling leaves the remaining count and does not copy",
+                gb.read(0x9E10) == 0 && gb.read(0xFF55) == 0x81);
     }
 
     private static void gbLcdOffYields() throws Exception {
