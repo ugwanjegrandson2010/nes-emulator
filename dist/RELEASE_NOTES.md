@@ -16,8 +16,15 @@ These changes are on `main` but are **not** in `MilliEmu-1.3.apk`.
   interpreter, instances, rooms, events, sprite/background/tile rendering and save states. It is a
   working VM foundation, not a finished GameMaker runner — surfaces, shaders, fonts/text, audio,
   collisions and Data Structures are not implemented, so Undertale itself does not run end-to-end.
+- A Virtual Boy core (`vb`, `.vb`/`.vboy`): V810 integer CPU, VIP background/world/object
+  renderer with GPLT/JPLT palettes, WRAM/DRAM/character RAM, keypad and save states. It renders
+  mono output and is verified with hand-assembled V810 programs and hand-built VRAM scenes, not
+  with commercial cartridges.
+- A Pokémon Mini core (`pm`, `.min`): S1C88 CPU, 96x64 one-bit LCD with invert-all, internal and
+  LCD RAM, cartridge bank window, keypad and save states. It is verified with synthetic S1C88
+  programs and `.min` images; audio and cartridge EEPROM are not implemented.
 - Regression checks for CGB conformance, legacy DMG save migration, DS KEY1 vectors, Dreamcast
-  handoff metadata, and the GameMaker parser/VM/renderer.
+  handoff metadata, the GameMaker parser/VM/renderer, and the two new cores.
 
 ### Fixed
 
@@ -26,13 +33,17 @@ These changes are on `main` but are **not** in `MilliEmu-1.3.apk`.
 - Shared ARM Thumb stack-relative word stores execute on both GBA and DS CPUs.
 - GBA mode 5 renders both framebuffer pages at 160×128, and GBA save states include cartridge SRAM
   while remaining compatible with older states.
+- V810 overflow flags now test the sign bit instead of any matching bit, so signed branches such as
+  BLT/BGT and signed arithmetic take the correct path.
 
 ### Verification
 
-- The dependency-free JVM suite reports **114 passed, 0 failed**.
+- The dependency-free JVM suite reports **195 passed, 0 failed** (48 Virtual Boy and 33 Pokémon
+  Mini checks on top of the existing 114).
 - `:app:assembleDebug` and `:app:assembleRelease` succeed with Gradle 8.7, Android Gradle Plugin
-  8.4.0, JDK 17, and SDK 34. The 421,504-byte debug APK contains no native libraries and declares
-  no app permissions; the release APK is signed with the committed `CN=MilliEmu` key.
+  8.4.0, JDK 17, and SDK 34. The 452,340-byte debug APK contains no native libraries and declares
+  no app permissions; the 254,118-byte release APK is signed with the committed `CN=MilliEmu` key
+  (SHA-256 `bfe512f063ca73d108e6329f5444732cc1e6f67bfa56ba39271fdbac8b05abbb`).
 - An upstream parallel-dc headless suite passed during research; MilliEmu does not ship that core.
 - No on-device Android run or commercial-game compatibility test was performed. The release APK
   built from this tree is **not** published as a numbered release; the downloadable `MilliEmu-1.3.apk`

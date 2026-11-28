@@ -5,7 +5,9 @@ import emu.gm.GmCore;
 import emu.gba.GbaCore;
 import emu.nds.NdsCore;
 import emu.nes.NesCore;
+import emu.pm.PmCore;
 import emu.snes.SnesCore;
+import emu.vb.VbCore;
 
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -80,6 +82,24 @@ public final class CoreRegistry {
             @Override
             public EmulatorCore create() {
                 return new GmCore();
+            }
+        });
+        register("vb", "Virtual Boy", new Factory() {
+            @Override
+            public EmulatorCore create() {
+                return new VbCore();
+            }
+        });
+        register("vboy", "Virtual Boy", new Factory() {
+            @Override
+            public EmulatorCore create() {
+                return new VbCore();
+            }
+        });
+        register("min", "Pokémon Mini", new Factory() {
+            @Override
+            public EmulatorCore create() {
+                return new PmCore();
             }
         });
     }

@@ -46,6 +46,12 @@ final class Ui {
         if (name.contains("gamemaker")) {
             return 0xFFB48CFF;
         }
+        if (name.contains("virtual boy")) {
+            return 0xFFE05A5A;
+        }
+        if (name.contains("mono") || name.contains("mini")) {
+            return 0xFF8FD3E8;
+        }
         return ACCENT;
     }
 

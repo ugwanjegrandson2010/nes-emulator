@@ -92,6 +92,19 @@ public final class TestRunner {
         gbaSaveStateRoundTrip();
         snesSaveStateRoundTrip();
 
+        VbTests.run(new VbTests.Reporter() {
+            @Override
+            public void check(String name, boolean ok, String detail) {
+                TestRunner.check(name, ok, detail);
+            }
+        });
+        PmTests.run(new PmTests.Reporter() {
+            @Override
+            public void check(String name, boolean ok, String detail) {
+                TestRunner.check(name, ok, detail);
+            }
+        });
+
         long millis = System.currentTimeMillis() - start;
         System.out.println();
         System.out.println("=================================================");

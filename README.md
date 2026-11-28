@@ -1,8 +1,8 @@
 # MilliEmu — a multi-system emulator for Android
 
-MilliEmu is an Android emulator **hub** with five console emulation cores and one PC-game runtime,
+MilliEmu is an Android emulator **hub** with seven console emulation cores and one PC-game runtime,
 all written in plain Java with no third-party code. NES and Game Boy have the broadest test
-coverage; treat GBA, Nintendo DS, SNES and GameMaker as experimental. A separate, clearly labeled
+coverage; treat GBA, Nintendo DS, SNES, Virtual Boy, Pokémon Mini and GameMaker as experimental. A separate, clearly labeled
 Dreamcast handoff opens single-file disc images in an installed Flycast app. MilliEmu does not
 embed Flycast or claim it as a built-in core.
 
@@ -13,6 +13,8 @@ embed Flycast or claim it as a built-in core.
 | `gba` | Game Boy Advance | `.gba` |
 | `nds` | Nintendo DS (2D; homebrew and optional KEY1 decryption) | `.nds` |
 | `sfc` | Super Nintendo | `.sfc`, `.smc` |
+| `vb` | Virtual Boy (mono V810 core) | `.vb`, `.vboy` |
+| `pm` | Pokémon Mini | `.min` |
 | `gm` | GameMaker: Studio 1.x PC games (2D, partial VM) | `data.win` |
 | `DreamcastHandoff` (external) | Dreamcast through Flycast | `.chd`, `.cdi`, `.zip`, `.7z` |
 
@@ -42,7 +44,7 @@ hardware targets are all different.
 What *does* exist, and what RetroArch, Lemuroid and Pizza Boy are built on, is exactly this
 project's shape: **one hub + one core per platform**. Games distributed as console ROMs (the
 overwhelming majority of classic-style indie/homebrew titles) run through the core for that
-console. This repo has five built-in cores. Dreamcast uses an explicit external handoff because
+console. This repo has seven built-in cores. Dreamcast uses an explicit external handoff because
 embedding Flycast would add a GPL-2.0 native C++ engine and an NDK build to a dependency-free Java
 app.
 
@@ -129,6 +131,37 @@ fills a map and enables BG1 — the core renders exactly the expected 50 % white
 which proves the CPU → VRAM → PPU → framebuffer path. Public PeterLemon demos boot and run too,
 though their text screens are not pixel-exact.
 
+### Virtual Boy core
+
+| Area | Status |
+| --- | --- |
+| V810 CPU: 16- and 32-bit formats, condition flags, 9-bit and 26-bit branches, JAL/JR, load/store, MUL/DIV, HALT | Complete for the documented integer subset |
+| VIP renderer: BG maps, 8x8 characters with interleaved 2-bit pixels, GPLT palettes, world list, SPT object lists, JX/JY/JP/JPLT, LON | Complete (mono output) |
+| Memory: 64 KiB WRAM, 128 KiB DRAM, 32 KiB character RAM, mirrored VIP registers, keypad, 16-bit timer | Complete |
+| Save states: CPU, WRAM, DRAM, character RAM, VIP registers and framebuffer | Complete |
+| VSU sound CPU, floating point, TRAP/exception dispatch, bit-string instructions, IPL boot ROM, affine worlds, right-eye parallax, brightness registers | **Not implemented** (see limitations) |
+
+Verified with hand-assembled V810 programs — every test instruction is written halfword by halfword
+from the manual's `opcode[15:10] reg2[9:5] reg1[4:0]` encoding — and with VRAM scenes built by hand
+in the documented BG map, character, palette, world-list and object-list layouts. The checks assert
+CPU results and flags, memory mapping and exact rendered pixels. No commercial Virtual Boy ROM is
+bundled or tested; execution starts at the cartridge entry point because the IPL ROM is not
+emulated.
+
+### Pokémon Mini core
+
+| Area | Status |
+| --- | --- |
+| S1C88 CPU: 8/16-bit arithmetic, flags, branches, calls, stack, indexed and `[N+#nn]` addressing, MUL/DIV, CRASH and undefined-opcode traps | Complete for the documented subset |
+| LCD: 96x64 one-bit display RAM, invert-all, display enable, four-shade mono output | Complete |
+| Memory: 4 KiB internal RAM, 8 KiB LCD RAM, 2 MiB cartridge bank window, keypad (A/B/C/Power/D-pad) | Complete |
+| Save states: CPU, RAM, LCD RAM and framebuffer | Complete |
+| Audio (piezo speaker and sample playback), cartridge EEPROM, IR, real-time clock, interrupt sources beyond the frame tick | **Not implemented** (see limitations) |
+
+Verified with hand-assembled S1C88 programs and synthetic `.min` images built inside the test. A
+`.min` image with its 0x100-byte header boots the built-in stub BIOS; a headerless image is padded
+the same way. No commercial Pokémon Mini ROM is bundled or tested.
+
 ### GameMaker 1.x core
 
 GameMaker games are not console ROMs. A GameMaker: Studio 1.x game ships as a `data.win` file that
@@ -173,7 +206,7 @@ effort versus payoff for a Java, dependency-free codebase:
 Native Game Boy Color support is already built into `gb`. Dreamcast is not a built-in core: see
 [Dreamcast external handoff](#dreamcast-external-handoff) for the integration boundary.
 
-All five console cores and the GameMaker runtime are plain Java 8 with zero dependencies, so the
+All seven console cores and the GameMaker runtime are plain Java 8 with zero dependencies, so the
 exact sources compile for Android and for the JVM test harness.
 
 ## Prerequisites
@@ -303,6 +336,20 @@ not yet finish that ROM's full suite — see the limitations.
   core. Older states still load but leave SRAM unchanged because they don't contain it.
 - **SNES save states** — restore work RAM, cartridge SRAM, and CPU registers into a fresh core.
 
+**Virtual Boy and Pokémon Mini**
+
+- **V810 integer core** — hand-assembled programs exercise arithmetic, logic, shifts, signed and
+  unsigned branches, JAL/JMP r31, load/store addressing, MUL/DIV, the HALT and idle-loop paths, and
+  invalid-opcode reporting with the opcode and PC in the message.
+- **Virtual Boy machine** — WRAM/character-RAM/ROM mirrors, VIP register mirroring, keypad bit
+  mapping, tile background with GPLT shades, objects with JX/JY/JP/JPLT and LON, and a byte-identical
+  save-state round trip that redraws the framebuffer from restored VRAM.
+- **S1C88 core** — 8/16-bit arithmetic, flags, logic, shifts/rotates, MUL/DIV, branches, calls,
+  stack order, `[N+#nn]` addressing, and the CRASH/undefined-opcode traps.
+- **Pokémon Mini machine** — LCD pixel writes, invert-all, display-off blanking, keypad mapping and
+  a program reading the key register, the frame-loop budget, a byte-identical save state, and the
+  `.min` header loader.
+
 **GameMaker 1.x**
 
 - The fixture `data.win` parses as bytecode 15 with its room, object, sprite and texture page.
@@ -331,6 +378,9 @@ java -cp build/classes:/tmp NdsRun game.nds 120 out.png
 java -cp build/classes:/tmp NdsRun encrypted.nds 120 out.png BIOS7_PATH
 javac -cp build/classes -d /tmp tools/GmRun.java
 java -cp build/classes:/tmp GmRun data.win 120 gm-frame.png
+javac -cp build/classes -d /tmp tools/VbRun.java tools/PmRun.java
+java -cp build/classes:/tmp VbRun game.vb 120 vb-frame.png
+java -cp build/classes:/tmp PmRun game.min 120 pm-frame.png
 ```
 
 `GmRun` prints the GameMaker container summary and, if a game stops, the exact missing GML
@@ -371,6 +421,14 @@ core/   plain Java 8, zero dependencies — this is the emulator
   emu/snes/SnesPpu.java     background modes 0-7, sprites, Mode 7, brightness
   emu/snes/SnesMachine.java LoROM/HiROM bus, DMA/HDMA, timers, joypad, frame loop
   emu/snes/SnesCore.java    EmulatorCore implementation + save states
+  emu/vb/V810Cpu.java       V810 integer core: decoders, flags, branches, HALT
+  emu/vb/VbPpu.java         BG/world/object renderer, four red shades, 384x224
+  emu/vb/VbMachine.java     VIP memory map, DRAM/VRAM/character RAM, keypad, timer
+  emu/vb/VbCore.java        EmulatorCore implementation + save states
+  emu/pm/PmCpu.java         S1C88: decoders, flags, indexed addressing, CRASH traps
+  emu/pm/PmPpu.java         96x64 mono LCD, invert-all, display enable
+  emu/pm/PmMachine.java     RAM/LCD RAM/cartridge map, keypad, frame loop
+  emu/pm/PmCore.java        EmulatorCore implementation + save states
 app/    Android app (plain Java, no AndroidX)
   Ui.java                   shared colours, gradients and card styling
   MainActivity              coloured ROM library with per-system accent cards
@@ -382,7 +440,7 @@ app/    Android app (plain Java, no AndroidX)
 The emulation thread owns the core exclusively; UI actions are posted to it as commands, so no
 two threads ever touch machine state. Frames are paced to 60 Hz, audio writes provide the
 back-pressure that keeps sync, and the video is letterboxed to the core's aspect ratio (4:3 for
-the NES, 10:9 for the Game Boy).
+the NES, 10:9 for the Game Boy, 12:7 for the Virtual Boy).
 
 ### Adding a built-in platform
 
@@ -474,6 +532,31 @@ creates an `EmulatorCore`.
 - **Timing is per-scanline**, not cycle-exact, so raster tricks that depend on exact dot timing
   will differ.
 - **Verified with hand-written and public demo ROMs**, not with commercial cartridges.
+
+**Virtual Boy**
+
+- **Mono only.** Only the LON bit is honoured; right-eye parallax and the LED interlace are not
+  modelled, so both eyes would render identically. Brightness registers (BRTA/BRTB/BRTC/REST) and
+  the OVR overdraw character are ignored.
+- **No VSU sound.** The sound CPU and wave memory are absent; `readAudio` returns silence.
+- **No IPL boot ROM.** The cartridge is entered directly at 0x07000000, so software that depends
+  on the boot ROM's hand-off will not run. TRAP/exception dispatch, the floating-point unit and
+  bit-string instructions are not implemented; an unknown opcode raises an exception naming it
+  instead of executing it.
+- **Affine (BGM type 2) worlds draw nothing.** Normal, H-bias and object worlds are rendered.
+- **No commercial game verification.** The core is verified with synthetic V810 programs and
+  hand-built VRAM scenes, not with a Virtual Boy cartridge.
+
+**Pokémon Mini**
+
+- **No audio.** The piezo speaker and sample playback are not modelled; `readAudio` returns
+  silence.
+- **No cartridge EEPROM, IR, or real-time clock.** Save states preserve emulator state only; the
+  game's own EEPROM writes are not persisted to a file.
+- **Interrupts are limited to the per-frame tick.** Timer and keypad interrupt sources are not
+  wired, so software that waits on them can stall until the frame budget expires.
+- **No commercial game verification.** The core is verified with synthetic S1C88 programs and
+  `.min` images, not with a Pokémon Mini cartridge.
 
 ### GameMaker 1.x
 
