@@ -66,6 +66,7 @@ public final class TestRunner {
         gbPictureUnit();
         cgbPictureUnit();
         cgbBankedState();
+        cgbLegacyState();
         cgbDoubleSpeed();
         cgbVramDma();
         gbLcdOffYields();
@@ -767,6 +768,47 @@ public final class TestRunner {
         copy.write(0xFF68, 0);
         check("Game Boy Color state: bank selection, WRAM echo and palette auto-increment wrap",
                 copy.read(0x8000) == 0xA5 && copy.read(0xF000) == 0x42 && copy.read(0xFF69) == 0x34);
+    }
+
+    private static void cgbLegacyState() throws IOException {
+        byte[] image = rom("gb/cgb-acid2.gbc");
+        image[0x143] = (byte) 0x80; // Dual-mode cartridge.
+        GbCore legacy = new GbCore(true);
+        legacy.loadRom(image);
+        legacy.machine().write(0xC123, 0x42);
+        byte[] dmgState = legacy.saveState();
+
+        GbCore automatic = new GbCore();
+        automatic.loadRom(image);
+        byte[] colorState = automatic.saveState();
+        boolean startsInColor = automatic.name().equals("Game Boy Color");
+        automatic.loadState(dmgState);
+        check("Dual-mode Game Boy: legacy state resumes in DMG without losing its data",
+                startsInColor && automatic.name().equals("Game Boy")
+                        && automatic.machine().read(0xC123) == 0x42
+                        && Arrays.equals(dmgState, automatic.saveState()));
+
+        try {
+            automatic.loadState(Arrays.copyOf(colorState, 16));
+            check("Dual-mode Game Boy: truncated color state leaves the running state intact", false);
+        } catch (IOException expected) {
+            check("Dual-mode Game Boy: truncated color state leaves the running state intact",
+                    Arrays.equals(dmgState, automatic.saveState()));
+        }
+        automatic.loadState(colorState);
+        check("Dual-mode Game Boy: color state resumes in native color",
+                automatic.name().equals("Game Boy Color") && Arrays.equals(colorState, automatic.saveState()));
+
+        image[0x143] = (byte) 0xC0; // Color-only cartridge.
+        GbCore colorOnly = new GbCore();
+        colorOnly.loadRom(image);
+        try {
+            colorOnly.loadState(dmgState);
+            check("Game Boy Color: color-only cartridge cannot load a monochrome save", false);
+        } catch (IOException expected) {
+            check("Game Boy Color: color-only cartridge cannot load a monochrome save",
+                    colorOnly.name().equals("Game Boy Color"));
+        }
     }
 
     private static byte[] cgbProgram(byte... program) throws IOException {

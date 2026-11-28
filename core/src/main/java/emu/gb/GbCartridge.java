@@ -299,7 +299,9 @@ public final class GbCartridge {
     }
 
     void loadState(DataInputStream in) throws IOException {
-        type = in.readInt();
+        if (in.readInt() != type) {
+            throw new IOException("save-state cartridge type does not match the game");
+        }
         bankLow = in.readInt();
         bankHigh = in.readInt();
         ramBank = in.readInt();
@@ -310,10 +312,10 @@ public final class GbCartridge {
             rtc[i] = in.readInt();
         }
         int length = in.readInt();
-        if (length > 0) {
-            if (ram == null || ram.length != length) {
-                ram = new byte[length];
-            }
+        if (length != (ram == null ? -1 : ram.length)) {
+            throw new IOException("save-state RAM size does not match the cartridge");
+        }
+        if (ram != null) {
             in.readFully(ram);
         }
     }

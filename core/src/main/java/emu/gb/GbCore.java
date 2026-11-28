@@ -144,10 +144,19 @@ public final class GbCore implements EmulatorCore {
         if (version != 1 && version != 2) {
             throw new IOException("unsupported save state version " + version);
         }
-        if ((version == 2) != machine.colorMode) {
-            throw new IOException("This save uses a different Game Boy mode; load it in "
-                    + (version == 1 ? "DMG mode" : "Game Boy Color mode"));
+        boolean colorState = version == 2;
+        if (colorState && (forceDmg || !(cartridge.colorCompatible || cartridge.colorOnly))) {
+            throw new IOException("This save requires Game Boy Color mode");
         }
-        machine.loadState(in);
+        if (!colorState && cartridge.colorOnly) {
+            throw new IOException("This cartridge cannot load a monochrome Game Boy save");
+        }
+        // Dual-mode games can resume older DMG saves without interpreting them as CGB state.
+        GbCartridge restoredCart = GbCartridge.load(cartridge.rom);
+        GbMachine restored = new GbMachine(restoredCart, colorState);
+        restored.apu.setSampleRate(sampleRate);
+        restored.loadState(in);
+        cartridge = restoredCart;
+        machine = restored;
     }
 }
