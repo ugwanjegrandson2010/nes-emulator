@@ -678,13 +678,24 @@ public final class NdsTests {
                 secureAreaError(core, rom, null).contains("supply a 16 KiB"), "");
         check(reporter, "DS KEY1: wrong BIOS does not boot garbage",
                 secureAreaError(core, rom, new byte[0x4000]).contains("verification failed"), "");
+        /*
+         * Known-answer vector. With this synthetic BIOS the ciphertext above decrypts to
+         * "encryObj", then MOV r0,#42 and B . — the same bytes produced by the GBATEK
+         * algorithm and melonDS's Key1_Decrypt. This checks the implementation against an
+         * independent reference, not against its own encrypt path.
+         */
         byte[] original = rom.clone();
         core.loadRom(rom, bios);
         core.stepFrame();
-        check(reporter, "DS KEY1: decrypted ARM9 boot code runs without modifying the ROM",
-                core.machine().cpu9.r[0] == 42 && java.util.Arrays.equals(original, rom)
-                && core.machine().bus9.read32(0x02000000) == 0xE7FFDEFF
+        check(reporter, "DS KEY1: known-answer vector decrypts to the documented ARM9 code",
+                core.machine().bus9.read32(0x02000000) == 0xE7FFDEFF
+                && core.machine().bus9.read32(0x02000004) == 0xE7FFDEFF
+                && core.machine().bus9.read32(0x02000008) == 0xE3A0002A
+                && core.machine().bus9.read32(0x0200000C) == 0xEAFFFFFE
+                && core.machine().bus9.read32(0x02000010) == 0
                 && core.machine().bus9.read32(0x020007FC) == 0, "");
+        check(reporter, "DS KEY1: decrypted ARM9 boot code runs without modifying the ROM",
+                core.machine().cpu9.r[0] == 42 && java.util.Arrays.equals(original, rom), "");
         write32(rom, 0x4000, 0xE7FFDEFF);
         write32(rom, 0x4004, 0xE7FFDEFF);
         write32(rom, 0x4008, 0xE3A0002A); // MOV r0, #42

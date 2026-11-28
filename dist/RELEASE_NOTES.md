@@ -1,15 +1,34 @@
-# MilliEmu 1.3 — five systems, a real DS fix, and a proper look
+# MilliEmu 1.4 — encrypted DS carts and seven systems
 
-## Unreleased source changes
+Released 2026-11-28. This is the first release that contains the Nintendo DS KEY1 work and every
+core added since 1.3.
 
-These changes are on `main` but are **not** in `MilliEmu-1.3.apk`.
+- **Package:** `emu.android` · **Android 5.0+ (API 21)** · no permissions, no network
+- **Size:** 254,197 bytes
+- **SHA-256:** `250bd938c60bed60a70f1279e5135427aafd5214587c00e76072c541e326806a`
+- **Signed:** v1 + v2 schemes, self-signed key `CN=MilliEmu` (committed in `keystore/`)
+
+## Encrypted Nintendo DS ROMs now open
+
+Retail `.nds` images keep the first 2 KiB of ARM9 code — the secure area at ROM offset `0x4000` —
+encrypted with KEY1. 1.3 refused those images. 1.4 decrypts the area in memory:
+
+1. Tap **Import DS ARM7 BIOS…** on the hub and select an exactly 16 KiB `bios7.bin`.
+2. Open the `.nds` (or `.ds`) image.
+
+The ROM file is never modified. A missing or wrong BIOS is rejected with a clear message instead of
+booting garbage. Decrypted, trimmed and homebrew images still load with no BIOS. The KEY1 key
+schedule and block transform were checked against GBATEK's algorithm and melonDS's `Key1_Decrypt`;
+the suite carries a known-answer vector that decrypts to `encryObj`, `MOV r0,#42`, `B .`.
+
+## What's new since 1.3
 
 ### Added
 
 - Native Game Boy Color mode with banked memory, color palettes, double-speed switching, GDMA,
   HBlank DMA, and mode-tagged save states.
-- Optional KEY1 secure-area decryption for Nintendo DS images when you import an exactly 16 KiB
-  ARM7 BIOS dump. No vendor BIOS or commercial ROM is bundled.
+- Nintendo DS KEY1 secure-area decryption using an exactly 16 KiB ARM7 BIOS dump, with a
+  known-answer vector and no vendor BIOS or commercial ROM bundled.
 - An explicit external Dreamcast handoff for `.chd`, `.cdi`, `.zip`, and `.7z` images. It opens
   an installed Flycast app; it does not embed a Dreamcast core.
 - A GameMaker: Studio 1.x runtime (`gm`, `data.win`): `FORM`/`GEN8` chunk parser, GML bytecode 15/16
@@ -23,6 +42,7 @@ These changes are on `main` but are **not** in `MilliEmu-1.3.apk`.
 - A Pokémon Mini core (`pm`, `.min`): S1C88 CPU, 96x64 one-bit LCD with invert-all, internal and
   LCD RAM, cartridge bank window, keypad and save states. It is verified with synthetic S1C88
   programs and `.min` images; audio and cartridge EEPROM are not implemented.
+- `.ds` is accepted as an alias for `.nds`.
 - Regression checks for CGB conformance, legacy DMG save migration, DS KEY1 vectors, Dreamcast
   handoff metadata, the GameMaker parser/VM/renderer, and the two new cores.
 
@@ -38,16 +58,18 @@ These changes are on `main` but are **not** in `MilliEmu-1.3.apk`.
 
 ### Verification
 
-- The dependency-free JVM suite reports **195 passed, 0 failed** (48 Virtual Boy and 33 Pokémon
-  Mini checks on top of the existing 114).
+- The dependency-free JVM suite reports **196 passed, 0 failed**.
 - `:app:assembleDebug` and `:app:assembleRelease` succeed with Gradle 8.7, Android Gradle Plugin
-  8.4.0, JDK 17, and SDK 34. The 452,340-byte debug APK contains no native libraries and declares
-  no app permissions; the 254,118-byte release APK is signed with the committed `CN=MilliEmu` key
-  (SHA-256 `bfe512f063ca73d108e6329f5444732cc1e6f67bfa56ba39271fdbac8b05abbb`).
+  8.4.0, JDK 17, and SDK 34. The release APK is 254,197 bytes, versionCode 5, versionName 1.4,
+  contains no native libraries, declares no app permissions, and is signed with the committed
+  `CN=MilliEmu` key (SHA-256 above). The release dex contains `NdsSecureArea`.
 - An upstream parallel-dc headless suite passed during research; MilliEmu does not ship that core.
-- No on-device Android run or commercial-game compatibility test was performed. The release APK
-  built from this tree is **not** published as a numbered release; the downloadable `MilliEmu-1.3.apk`
-  predates these changes.
+- No on-device Android run or commercial-game compatibility test was performed. The APK was built
+  and inspected in this environment, not launched on hardware.
+
+---
+
+# MilliEmu 1.3 — five systems, a real DS fix, and a proper look
 
 MilliEmu now runs **NES, Game Boy, Game Boy Advance, Nintendo DS and Super Nintendo** through the
 same hub. Two of those cores are new in this release, the DS core got the two bugs that made
@@ -123,7 +145,7 @@ CONDITION CODES suite (`artifacts/nds-rockwrestler.png`).
 
 - **No sound in the GBA, DS or SNES cores.** `readAudio` returns silence for those three; NES and
   Game Boy audio are complete.
-- **No 3D** on the DS, no DS BIOS firmware, and KEY1-encrypted retail ROMs are still refused.
+- **No 3D** on the DS and no DS BIOS firmware. (KEY1-encrypted retail ROMs were refused in 1.3; 1.4 adds in-memory decryption with a user-supplied BIOS.)
 - **SNES windows, colour maths, interlace and offset-per-tile** are not applied; Mode 5/6 render
   at 256 pixels wide. GBA windows and alpha blending are likewise not applied.
 - **No commercial cartridge has been run** through the GBA or SNES cores — they are verified with

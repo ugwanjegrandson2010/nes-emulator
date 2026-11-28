@@ -11,7 +11,7 @@ embed Flycast or claim it as a built-in core.
 | `nes` | NES / Famicom | `.nes` |
 | `gb` | Game Boy / Game Boy Color | `.gb`, `.gbc` |
 | `gba` | Game Boy Advance | `.gba` |
-| `nds` | Nintendo DS (2D; homebrew and optional KEY1 decryption) | `.nds` |
+| `nds` | Nintendo DS (2D; homebrew and optional KEY1 decryption) | `.nds`, `.ds` |
 | `sfc` | Super Nintendo | `.sfc`, `.smc` |
 | `vb` | Virtual Boy (mono V810 core) | `.vb`, `.vboy` |
 | `pm` | Pokémon Mini | `.min` |
@@ -24,13 +24,17 @@ embed Flycast or claim it as a built-in core.
 ## Install it without building anything
 
 Download the signed APK from the [Releases page](https://github.com/ugwanjegrandson2010/nes-emulator/releases/latest) —
-`MilliEmu-1.3.apk`, ~190 KB, Android 5.0+ — copy it to your phone, tap it, allow
+`MilliEmu-1.4.apk`, ~250 KB, Android 5.0+ — copy it to your phone, tap it, allow
 "install unknown apps" for your file manager, and open it. No JDK, SDK, Gradle or Android Studio
 required.
 
-**Warning:** The `1.3` APK uses a public signing key committed in `keystore/`. A matching
+**Warning:** The `1.4` APK uses a public signing key committed in `keystore/`. A matching
 signature does not prove an APK came from this project. Use the linked release page, not a
-third-party mirror. Source fixes on `main` are not included in the `1.3` APK.
+third-party mirror.
+
+**Encrypted DS ROMs:** import an exactly 16 KiB ARM7 BIOS (`bios7.bin`) with **Import DS ARM7
+BIOS…** on the hub, then open the `.nds` image. The ROM is decrypted in memory; nothing is written
+back to your file. No BIOS or commercial ROM is bundled.
 
 ---
 
@@ -95,6 +99,12 @@ while a v2 state restores native color mode. Tools can request DMG mode with `ne
 | KEY1 secure-area decryption | Optional; requires a user-supplied 16 KiB ARM7 BIOS |
 | 3D engine, sound hardware, ARM7 firmware images | **Not implemented** (see limitations) |
 
+Retail DS images keep the first 2 KiB of ARM9 code — the secure area at ROM offset `0x4000` —
+encrypted with KEY1. The core decrypts that area in memory using the key table from a real ARM7
+BIOS: import an exactly 16 KiB `bios7.bin` from the hub, then open the image. The KEY1 key schedule
+and block transform are checked against GBATEK's algorithm and melonDS's `Key1_Decrypt`, and the
+suite includes a known-answer vector that decrypts to `encryObj`, `MOV r0,#42`, `B .`. Decrypted,
+trimmed and homebrew images load without a BIOS.
 
 ### Game Boy Advance core
 
@@ -318,10 +328,10 @@ cartridge loader, memory map and both picture engines:
   background rendering through palette + tile map + `DISPCNT`, the sub engine on the second
   screen, OAM sprites, mode 5 direct colour, the ARM9→ARM7 IPC FIFO handshake, and a
   byte-identical save-state round trip.
-- **KEY1 secure area**: encrypted images require a 16 KiB BIOS, a wrong BIOS is rejected,
-  independently generated ciphertext decrypts and runs its ARM9 boot code without mutating the
-  source ROM, and pre-decrypted images still load without a BIOS. The vector uses synthetic bytes;
-  no vendor firmware is committed.
+- **KEY1 secure area**: encrypted images require a 16 KiB BIOS, a wrong BIOS is rejected, a
+  known-answer vector cross-checked against GBATEK/melonDS decrypts to the documented ARM9 code,
+  the source ROM is not mutated, and pre-decrypted images still load without a BIOS. The vector
+  uses synthetic BIOS bytes; no vendor firmware is committed.
 
 A third-party ROM is not committed, but the core boots **Rockwrestler**, a public NDS test ROM:
 it loads, runs its ARM9/ARM7 initialisation (stack setup, CP15, TCM, IPC reset), executes its
@@ -496,8 +506,10 @@ creates an `EmulatorCore`.
   draw their 3D layers (many homebrew and 2D games are unaffected).
 - **No sound.** The DS audio block (ARM7-driven, 16 channels) is not modelled; `readAudio`
   returns silence rather than noise.
-- **Retail compatibility is unverified.** KEY1 decryption reads the secure-area seed table from a
-  16 KiB ARM7 BIOS dump that you import yourself. No vendor BIOS or commercial game is bundled.
+- **Retail compatibility is unverified.** KEY1 decryption reads the key table from a 16 KiB ARM7
+  BIOS dump that you import yourself; no vendor BIOS or commercial game is bundled. Without that
+  BIOS an encrypted image is rejected with a message asking for `bios7.bin`, rather than booting
+  garbage.
   Decryption does not add the missing 3D engine, sound, firmware, cartridge commands, or accurate
   IRQ/IPC behavior, so an encrypted image can still fail to boot or play.
 - **No BIOS firmware.** The parts of the firmware homebrew actually uses are emulated in place

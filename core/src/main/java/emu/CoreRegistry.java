@@ -78,6 +78,12 @@ public final class CoreRegistry {
                 return new NdsCore();
             }
         });
+        register("ds", "Nintendo DS", new Factory() {
+            @Override
+            public EmulatorCore create() {
+                return new NdsCore();
+            }
+        });
         register("win", "GameMaker 1.x", new Factory() {
             @Override
             public EmulatorCore create() {

@@ -129,7 +129,7 @@ public final class MainActivity extends Activity {
         recentLabel.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 10));
         root.addView(recentLabel);
 
-        emptyHint = Ui.text(this, "No ROMs yet — open a .nes, .gb, .gbc, .gba, .nds, .sfc, .smc, "
+        emptyHint = Ui.text(this, "No ROMs yet — open a .nes, .gb, .gbc, .gba, .nds, .ds, .sfc, .smc, "
                 + ".vb, .vboy or .min ROM, or a GameMaker data.win file, to start.\n\n"
                 + "Dreamcast .chd, .cdi, .zip and .7z images open in Flycast.\n\n"
                 + "Everything runs locally: no network, no accounts, no ads.", 14, Ui.TEXT_DIM, false);
@@ -171,13 +171,17 @@ public final class MainActivity extends Activity {
 
     private String supportedCoreList() {
         String[] extensions = CoreRegistry.supportedExtensions();
-        StringBuilder sb = new StringBuilder();
+        java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<String>();
         for (String extension : extensions) {
+            String name = CoreRegistry.coreNameFor(extension);
+            names.add(name == null ? extension.toUpperCase() : name);
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String name : names) {
             if (sb.length() > 0) {
                 sb.append(", ");
             }
-            String name = CoreRegistry.coreNameFor(extension);
-            sb.append(name == null ? extension.toUpperCase() : name);
+            sb.append(name);
         }
         if (sb.length() > 0) {
             sb.append(", ");
