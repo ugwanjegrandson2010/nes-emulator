@@ -45,7 +45,7 @@ public final class CoreRegistry {
                 return new GbCore();
             }
         });
-        register("gbc", "Game Boy (DMG mode)", new Factory() {
+        register("gbc", "Game Boy Color", new Factory() {
             @Override
             public EmulatorCore create() {
                 return new GbCore();

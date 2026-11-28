@@ -31,6 +31,16 @@ public final class GbCpu {
         e = 0xD8;
         h = 0x01;
         l = 0x4D;
+        if (bus.colorMode) {
+            // Pan Docs: CGB post-boot register values for native color cartridges.
+            a = 0x11;
+            f = 0x80;
+            c = 0;
+            d = 0xFF;
+            e = 0x56;
+            h = 0;
+            l = 0x0D;
+        }
         sp = 0xFFFE;
         pc = 0x0100;
         halted = false;

@@ -5,8 +5,8 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 
 /**
- * DMG picture unit: 160x144 output, background/window tilemap, 8x8 and 8x16 sprites with the
- * DMG priority rules, LCD mode timing (456 dots per line, 154 lines) and STAT interrupts.
+ * Game Boy picture unit: 160x144 output, background/window tilemap, 8x8 and 8x16 sprites with the
+ * DMG or native CGB priority rules, LCD mode timing (456 dots per line, 154 lines) and STAT interrupts.
  */
 public final class GbPpu {
 
@@ -19,7 +19,12 @@ public final class GbPpu {
     private static final int[] SHADES = {0xFF9BBC0F, 0xFF8BAC0F, 0xFF306230, 0xFF0F380F};
 
     public final int[] framebuffer = new int[WIDTH * HEIGHT];
-    public final byte[] vram = new byte[0x2000];
+    public final byte[] vram;
+    int vramBank;
+    private final byte[] bgPalette = new byte[64];
+    private final byte[] objPalette = new byte[64];
+    private int bgPaletteIndex;
+    private int objPaletteIndex;
     public final byte[] oam = new byte[0xA0];
 
     public int lcdc = 0x91;
@@ -34,11 +39,14 @@ public final class GbPpu {
     private final GbMachine machine;
 
     private final int[] bgIndex = new int[WIDTH];
+    private final boolean[] bgPriority = new boolean[WIDTH];
+    private final int[] chosenSprites = new int[10];
     private final int[] spriteColor = new int[WIDTH];
     private final boolean[] spriteCovered = new boolean[WIDTH];
 
     public GbPpu(GbMachine machine) {
         this.machine = machine;
+        this.vram = new byte[machine.colorMode ? 0x4000 : 0x2000];
     }
 
     public static int rgbFor(int shade) {
@@ -55,11 +63,61 @@ public final class GbPpu {
         mode = 2;
         windowLine = 0;
         frameReady = false;
+        vramBank = 0;
+        bgPaletteIndex = objPaletteIndex = 0;
+        java.util.Arrays.fill(bgPalette, (byte) 0xFF);
+        java.util.Arrays.fill(objPalette, (byte) 0);
         java.util.Arrays.fill(vram, (byte) 0);
         java.util.Arrays.fill(oam, (byte) 0);
         for (int i = 0; i < framebuffer.length; i++) {
-            framebuffer[i] = SHADES[0];
+            framebuffer[i] = machine.colorMode ? 0xFFFFFFFF : SHADES[0];
         }
+    }
+
+    int readVram(int offset) {
+        return vram[vramBank * 0x2000 + offset] & 0xFF;
+    }
+
+    void writeVram(int offset, int value) {
+        vram[vramBank * 0x2000 + offset] = (byte) value;
+    }
+
+    // https://gbdev.io/pandocs/Palettes.html#lcd-color-palettes-cgb-only
+    int readPalette(int address) {
+        switch (address) {
+            case 0xFF68: return 0x40 | bgPaletteIndex;
+            case 0xFF6A: return 0x40 | objPaletteIndex;
+            case 0xFF69: return mode == 3 ? 0xFF : bgPalette[bgPaletteIndex & 63] & 0xFF;
+            default: return mode == 3 ? 0xFF : objPalette[objPaletteIndex & 63] & 0xFF;
+        }
+    }
+
+    void writePalette(int address, int value) {
+        switch (address) {
+            case 0xFF68: bgPaletteIndex = value & 0xBF; break;
+            case 0xFF6A: objPaletteIndex = value & 0xBF; break;
+            case 0xFF69: bgPaletteIndex = storePalette(bgPalette, bgPaletteIndex, value); break;
+            case 0xFF6B: objPaletteIndex = storePalette(objPalette, objPaletteIndex, value); break;
+            default: break;
+        }
+    }
+
+    private int storePalette(byte[] palette, int index, int value) {
+        if (mode != 3) palette[index & 63] = (byte) value;
+        return (index & 0x80) == 0 ? index : 0x80 | ((index + 1) & 63);
+    }
+
+    private static int color(byte[] palette, int number, int index) {
+        int offset = number * 8 + index * 2;
+        int rgb555 = (palette[offset] & 0xFF) | (palette[offset + 1] << 8);
+        int r = rgb555 & 31;
+        int g = (rgb555 >>> 5) & 31;
+        int b = (rgb555 >>> 10) & 31;
+        return 0xFF000000 | (expandColor(r) << 16) | (expandColor(g) << 8) | expandColor(b);
+    }
+
+    private static int expandColor(int component) {
+        return (component << 3) | (component >>> 2);
     }
 
     boolean isLcdOn() {
@@ -146,7 +204,7 @@ public final class GbPpu {
 
     private void renderLine(int y) {
         int rowBase = y * WIDTH;
-        if ((lcdc & 0x01) == 0) {
+        if (!machine.colorMode && (lcdc & 0x01) == 0) {
             // background disabled: colour 0 from BGP, but objects still show over it
             java.util.Arrays.fill(bgIndex, 0);
             int blank = rgbFor(bgp & 3);
@@ -168,35 +226,42 @@ public final class GbPpu {
         int windowPixels = 0;
 
         for (int x = 0; x < WIDTH; x++) {
-            int tile;
+            int mapAddress;
             int pixelX;
             int pixelY;
             if (windowVisible && x >= windowX) {
                 int wxPixel = x - windowX;
                 int wyPixel = windowLine;
-                tile = vram[windowMapBase + ((wyPixel >> 3) << 5) + (wxPixel >> 3)] & 0xFF;
+                mapAddress = windowMapBase + ((wyPixel >> 3) << 5) + (wxPixel >> 3);
                 pixelX = wxPixel & 7;
                 pixelY = wyPixel & 7;
                 windowPixels++;
             } else {
                 int sx = (scx + x) & 0xFF;
                 int sy = (scy + y) & 0xFF;
-                tile = vram[mapBase + ((sy >> 3) << 5) + (sx >> 3)] & 0xFF;
+                mapAddress = mapBase + ((sy >> 3) << 5) + (sx >> 3);
                 pixelX = sx & 7;
                 pixelY = sy & 7;
             }
 
+            int tile = vram[mapAddress] & 0xFF;
+            int attr = machine.colorMode ? vram[0x2000 + mapAddress] & 0xFF : 0;
+            if ((attr & 0x20) != 0) pixelX = 7 - pixelX;
+            if ((attr & 0x40) != 0) pixelY = 7 - pixelY;
             // $8000 mode uses unsigned tile numbers; $8800 mode treats them as signed bytes
             int tileAddress = (dataBase == 0x1000
                     ? (0x1000 + ((byte) tile) * 16)
                     : tile * 16) & 0x1FFF;
+            if ((attr & 8) != 0) tileAddress += 0x2000;
             int lo = vram[tileAddress + pixelY * 2] & 0xFF;
-            int hi = vram[(tileAddress + pixelY * 2 + 1) & 0x1FFF] & 0xFF;
+            int hi = vram[tileAddress + pixelY * 2 + 1] & 0xFF;
             int bit = 7 - pixelX;
             int color = ((lo >> bit) & 1) | (((hi >> bit) & 1) << 1);
 
             bgIndex[x] = color;
-            framebuffer[rowBase + x] = rgbFor((bgp >> (color * 2)) & 3);
+            bgPriority[x] = (attr & 0x80) != 0;
+            framebuffer[rowBase + x] = machine.colorMode ? color(bgPalette, attr & 7, color)
+                    : rgbFor((bgp >> (color * 2)) & 3);
         }
 
         if (windowVisible && windowPixels > 0) {
@@ -210,7 +275,7 @@ public final class GbPpu {
 
     private void drawSprites(int y, int rowBase) {
         int height = (lcdc & 0x04) != 0 ? 16 : 8;
-        int[] chosen = new int[10];
+        int[] chosen = chosenSprites;
         int count = 0;
         for (int i = 0; i < 40 && count < 10; i++) {
             int spriteY = (oam[i * 4] & 0xFF) - 16;
@@ -219,16 +284,18 @@ public final class GbPpu {
             }
         }
 
-        // stable sort by x: the leftmost sprite wins, ties go to the lower OAM index
-        for (int i = 1; i < count; i++) {
-            int sprite = chosen[i];
-            int x = oam[sprite * 4 + 1] & 0xFF;
-            int j = i - 1;
-            while (j >= 0 && (oam[chosen[j] * 4 + 1] & 0xFF) > x) {
-                chosen[j + 1] = chosen[j];
-                j--;
+        // DMG resolves ties by X, then OAM index; CGB keeps the original OAM order.
+        if (!machine.colorMode) {
+            for (int i = 1; i < count; i++) {
+                int sprite = chosen[i];
+                int x = oam[sprite * 4 + 1] & 0xFF;
+                int j = i - 1;
+                while (j >= 0 && (oam[chosen[j] * 4 + 1] & 0xFF) > x) {
+                    chosen[j + 1] = chosen[j];
+                    j--;
+                }
+                chosen[j + 1] = sprite;
             }
-            chosen[j + 1] = sprite;
         }
 
         java.util.Arrays.fill(spriteColor, 0);
@@ -254,8 +321,9 @@ public final class GbPpu {
                 }
             }
             int tileAddress = tile * 16 + row * 2;
-            int lo = vram[tileAddress & 0x1FFF] & 0xFF;
-            int hi = vram[(tileAddress + 1) & 0x1FFF] & 0xFF;
+            if (machine.colorMode && (attributes & 8) != 0) tileAddress += 0x2000;
+            int lo = vram[tileAddress] & 0xFF;
+            int hi = vram[tileAddress + 1] & 0xFF;
             for (int px = 0; px < 8; px++) {
                 int screenX = spriteX + px;
                 if (screenX < 0 || screenX >= WIDTH) {
@@ -271,11 +339,13 @@ public final class GbPpu {
                 }
                 spriteCovered[screenX] = true;
                 boolean behind = (attributes & 0x80) != 0;
-                if (behind && bgIndex[screenX] != 0) {
+                boolean bgWins = machine.colorMode ? (lcdc & 1) != 0 && (behind || bgPriority[screenX]) : behind;
+                if (bgWins && bgIndex[screenX] != 0) {
                     continue;  // the background wins this pixel
                 }
                 int palette = (attributes & 0x10) != 0 ? obp1 : obp0;
-                spriteColor[screenX] = rgbFor((palette >> (color * 2)) & 3);
+                spriteColor[screenX] = machine.colorMode ? color(objPalette, attributes & 7, color)
+                        : rgbFor((palette >> (color * 2)) & 3);
             }
         }
 
@@ -305,6 +375,13 @@ public final class GbPpu {
         out.writeInt(windowLine);
         out.write(vram);
         out.write(oam);
+        if (machine.colorMode) {
+            out.writeByte(vramBank);
+            out.writeByte(bgPaletteIndex);
+            out.writeByte(objPaletteIndex);
+            out.write(bgPalette);
+            out.write(objPalette);
+        }
     }
 
     void loadState(DataInputStream in) throws IOException {
@@ -324,5 +401,12 @@ public final class GbPpu {
         windowLine = in.readInt();
         in.readFully(vram);
         in.readFully(oam);
+        if (machine.colorMode) {
+            vramBank = in.readUnsignedByte() & 1;
+            bgPaletteIndex = in.readUnsignedByte() & 0xBF;
+            objPaletteIndex = in.readUnsignedByte() & 0xBF;
+            in.readFully(bgPalette);
+            in.readFully(objPalette);
+        }
     }
 }

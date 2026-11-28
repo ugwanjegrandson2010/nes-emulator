@@ -64,6 +64,8 @@ public final class TestRunner {
         gbInstructionTiming();
         gbHaltBug();
         gbPictureUnit();
+        cgbPictureUnit();
+        cgbBankedState();
         gbLcdOffYields();
         gbMappers();
         gbApuOutput();
@@ -659,11 +661,12 @@ public final class TestRunner {
 
     /** Runs a Game Boy ROM and checks its final screen against a verified reference frame. */
     private static int[] gbScreen(byte[] rom, int frames) throws IOException {
-        GbMachine machine = new GbMachine(GbCartridge.load(rom));
+        GbCore core = new GbCore(true);
+        core.loadRom(rom);
         for (int i = 0; i < frames; i++) {
-            machine.stepFrame();
+            core.stepFrame();
         }
-        return machine.ppu.framebuffer.clone();
+        return core.framebuffer().clone();
     }
 
     /** Number of pixels that differ; grayscale references use the DMG 0x00/0x55/0xAA/0xFF shades. */
@@ -724,9 +727,50 @@ public final class TestRunner {
                 diffs == 0, diffs + " pixels differ");
     }
 
+    private static void cgbPictureUnit() throws IOException {
+        GbCore core = new GbCore();
+        core.loadRom(rom("gb/cgb-acid2.gbc"));
+        for (int i = 0; i < 120; i++) {
+            core.stepFrame();
+        }
+        int diffs = compareScreen(core.framebuffer(), "cgb-acid2.png", false);
+        check("Game Boy Color PPU: cgb-acid2 matches the reference image",
+                diffs == 0, diffs + " pixels differ");
+    }
+
+    private static void cgbBankedState() throws IOException {
+        byte[] image = rom("gb/cgb-acid2.gbc");
+        GbCore core = new GbCore();
+        core.loadRom(image);
+        GbMachine gb = core.machine();
+        gb.write(0xFF4F, 1);
+        gb.write(0x8000, 0xA5);
+        gb.write(0xFF4F, 0);
+        gb.write(0x8000, 0x5A);
+        gb.write(0xFF70, 3);
+        gb.write(0xD000, 0x42);
+        gb.write(0xFF70, 0);
+        gb.write(0xD000, 0x24);
+        gb.write(0xFF68, 0xBF);
+        gb.write(0xFF69, 0x12);
+        gb.write(0xFF69, 0x34);
+        GbCore restored = new GbCore();
+        restored.loadRom(image);
+        restored.loadState(core.saveState());
+        GbMachine copy = restored.machine();
+        check("Game Boy Color state: VRAM, WRAM and palette state in a fresh core",
+                copy.read(0x8000) == 0x5A && copy.read(0xD000) == 0x24 && copy.read(0xFF68) == 0xC1);
+        copy.write(0xFF4F, 1);
+        copy.write(0xFF70, 3);
+        copy.write(0xFF68, 0);
+        check("Game Boy Color state: bank selection, WRAM echo and palette auto-increment wrap",
+                copy.read(0x8000) == 0xA5 && copy.read(0xF000) == 0x42 && copy.read(0xFF69) == 0x34);
+    }
+
     private static void gbLcdOffYields() throws Exception {
         // Keep the fixture's header, but boot our own short program after it.
         byte[] image = rom("gb/01-special.gb");
+        image[0x143] = 0; // Exercise the existing DMG path.
         byte[] jump = {(byte) 0xC3, 0x50, 0x01};                 // JP $0150
         byte[] program = {(byte) 0xF3, (byte) 0xAF,             // DI; XOR A
                 (byte) 0xE0, 0x40, 0x18, (byte) 0xFE};         // LDH ($40), A; JR -2
@@ -799,7 +843,7 @@ public final class TestRunner {
     }
 
     private static void gbSaveStateRoundTrip() throws Exception {
-        GbCore core = new GbCore();
+        GbCore core = new GbCore(true);
         core.loadRom(rom("gb/01-special.gb"));
         for (int i = 0; i < 40; i++) {
             core.stepFrame();

@@ -21,7 +21,9 @@ public final class GbMachine {
     public final GbApu apu;
     public final GbCpu cpu;
 
-    final byte[] wram = new byte[0x2000];
+    final boolean colorMode;
+    private final byte[] wram;
+    private int wramBank;
     final byte[] hram = new byte[0x7F];
     int ie;
     int ifRegister;
@@ -39,7 +41,13 @@ public final class GbMachine {
     private int frameCycles;
 
     public GbMachine(GbCartridge cart) {
+        this(cart, cart.colorCompatible || cart.colorOnly);
+    }
+
+    GbMachine(GbCartridge cart, boolean colorMode) {
         this.cart = cart;
+        this.colorMode = colorMode;
+        this.wram = new byte[colorMode ? 0x8000 : 0x2000];
         this.ppu = new GbPpu(this);
         this.apu = new GbApu();
         this.cpu = new GbCpu(this);
@@ -63,6 +71,7 @@ public final class GbMachine {
         buttons = 0;
         joypadLines = 0x0F;
         frameCount = 0;
+        wramBank = 0;
         ppu.reset();
         apu.reset();
         cpu.reset();
@@ -81,7 +90,7 @@ public final class GbMachine {
             cpu.step();
         }
         if (!ppu.isLcdOn()) {
-            java.util.Arrays.fill(ppu.framebuffer, GbPpu.rgbFor(0));
+            java.util.Arrays.fill(ppu.framebuffer, colorMode ? 0xFFFFFFFF : GbPpu.rgbFor(0));
         }
         frameCount++;
     }
@@ -188,13 +197,13 @@ public final class GbMachine {
             return cart.read(address);
         }
         if (address < 0xA000) {
-            return ppu.vram[address - 0x8000] & 0xFF;
+            return ppu.readVram(address - 0x8000);
         }
         if (address < 0xC000) {
             return cart.read(address);
         }
         if (address < 0xFE00) {
-            return wram[address - 0xC000] & 0xFF;
+            return wram[wramIndex(address)] & 0xFF;
         }
         if (address < 0xFEA0) {
             return ppu.oam[address - 0xFE00] & 0xFF;
@@ -219,7 +228,7 @@ public final class GbMachine {
             return;
         }
         if (address < 0xA000) {
-            ppu.vram[address - 0x8000] = (byte) value;
+            ppu.writeVram(address - 0x8000, value);
             return;
         }
         if (address < 0xC000) {
@@ -227,7 +236,7 @@ public final class GbMachine {
             return;
         }
         if (address < 0xFE00) {
-            wram[address - 0xC000] = (byte) value;
+            wram[wramIndex(address)] = (byte) value;
             return;
         }
         if (address < 0xFEA0) {
@@ -248,6 +257,14 @@ public final class GbMachine {
         ie = value;
     }
 
+    private int wramIndex(int address) {
+        int offset = (address - 0xC000) & 0x1FFF; // E000–FDFF echoes C000–DDFF.
+        if (offset < 0x1000 || !colorMode) {
+            return offset;
+        }
+        return Math.max(1, wramBank) * 0x1000 + (offset & 0xFFF);
+    }
+
     private int readIo(int address) {
         switch (address) {
             case 0xFF00: return readJoypad();
@@ -259,7 +276,10 @@ public final class GbMachine {
             case 0xFF07: return tac | 0xF8;
             case 0xFF0F: return ifRegister | 0xE0;
             case 0xFF46: return 0xFF;
-            case 0xFF4D: return 0xFF;
+            case 0xFF4F: return colorMode ? 0xFE | ppu.vramBank : 0xFE;
+            case 0xFF68: case 0xFF69: case 0xFF6A: case 0xFF6B:
+                return colorMode ? ppu.readPalette(address) : 0xFF;
+            case 0xFF70: return colorMode ? 0xF8 | wramBank : 0xFF;
             case 0xFF50: return 0xFF;
             default:
                 if (address >= 0xFF10 && address <= 0xFF3F) {
@@ -327,6 +347,15 @@ public final class GbMachine {
                 }
                 return;
             }
+            case 0xFF4F:
+                if (colorMode) ppu.vramBank = value & 1;
+                return;
+            case 0xFF68: case 0xFF69: case 0xFF6A: case 0xFF6B:
+                if (colorMode) ppu.writePalette(address, value);
+                return;
+            case 0xFF70:
+                if (colorMode) wramBank = value & 7;
+                return;
             case 0xFF50:
                 return;  // boot ROM disable: there is no boot ROM to disable
             default:
@@ -390,6 +419,7 @@ public final class GbMachine {
         ppu.saveState(out);
         apu.saveState(out);
         cart.saveState(out);
+        if (colorMode) out.writeByte(wramBank);
     }
 
     void loadState(DataInputStream in) throws IOException {
@@ -426,6 +456,7 @@ public final class GbMachine {
         ppu.loadState(in);
         apu.loadState(in);
         cart.loadState(in);
+        if (colorMode) wramBank = in.readUnsignedByte() & 7;
         ppu.frameReady = false;
     }
 }

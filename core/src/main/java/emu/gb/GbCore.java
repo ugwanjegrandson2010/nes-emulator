@@ -8,18 +8,28 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 
-/** {@link EmulatorCore} implementation for the original monochrome Game Boy (DMG). */
+/** {@link EmulatorCore} implementation for monochrome Game Boy and native Game Boy Color cartridges. */
 public final class GbCore implements EmulatorCore {
 
     private static final int STATE_MAGIC = 0x47423031;  // "GB01"
 
+    private final boolean forceDmg;
     private GbMachine machine;
     private GbCartridge cartridge;
     private int sampleRate = 44100;
 
+    public GbCore() {
+        this(false);
+    }
+
+    /** Use DMG mode to open older monochrome save states from dual-mode titles. */
+    public GbCore(boolean forceDmg) {
+        this.forceDmg = forceDmg;
+    }
+
     @Override
     public String name() {
-        return "Game Boy";
+        return machine != null && machine.colorMode ? "Game Boy Color" : "Game Boy";
     }
 
     @Override
@@ -30,10 +40,10 @@ public final class GbCore implements EmulatorCore {
     @Override
     public void loadRom(byte[] rom) throws IOException {
         GbCartridge parsed = GbCartridge.load(rom);
-        if (parsed.colorOnly) {
-            throw new IOException("Game Boy Color exclusive game: only DMG-compatible games run on this core");
+        if (forceDmg && parsed.colorOnly) {
+            throw new IOException("This Game Boy Color cartridge cannot run in DMG mode");
         }
-        machine = new GbMachine(parsed);
+        machine = new GbMachine(parsed, !forceDmg && (parsed.colorCompatible || parsed.colorOnly));
         machine.apu.setSampleRate(sampleRate);
         cartridge = parsed;
     }
@@ -112,7 +122,7 @@ public final class GbCore implements EmulatorCore {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream(96 * 1024);
             DataOutputStream out = new DataOutputStream(bytes);
             out.writeInt(STATE_MAGIC);
-            out.writeInt(1);
+            out.writeInt(machine.colorMode ? 2 : 1);
             machine.saveState(out);
             out.flush();
             return bytes.toByteArray();
@@ -131,8 +141,12 @@ public final class GbCore implements EmulatorCore {
             throw new IOException("not a save state for this core");
         }
         int version = in.readInt();
-        if (version != 1) {
+        if (version != 1 && version != 2) {
             throw new IOException("unsupported save state version " + version);
+        }
+        if ((version == 2) != machine.colorMode) {
+            throw new IOException("This save uses a different Game Boy mode; load it in "
+                    + (version == 1 ? "DMG mode" : "Game Boy Color mode"));
         }
         machine.loadState(in);
     }
