@@ -66,6 +66,7 @@ public final class TestRunner {
         gbPictureUnit();
         cgbPictureUnit();
         cgbBankedState();
+        cgbDoubleSpeed();
         gbLcdOffYields();
         gbMappers();
         gbApuOutput();
@@ -765,6 +766,40 @@ public final class TestRunner {
         copy.write(0xFF68, 0);
         check("Game Boy Color state: bank selection, WRAM echo and palette auto-increment wrap",
                 copy.read(0x8000) == 0xA5 && copy.read(0xF000) == 0x42 && copy.read(0xFF69) == 0x34);
+    }
+
+    private static byte[] cgbProgram(byte... program) throws IOException {
+        byte[] image = rom("gb/cgb-acid2.gbc");
+        image[0x100] = (byte) 0xC3; // JP $0150, around the header
+        image[0x101] = 0x50;
+        image[0x102] = 0x01;
+        System.arraycopy(program, 0, image, 0x150, program.length);
+        return image;
+    }
+
+    private static void cgbDoubleSpeed() throws IOException {
+        byte[] image = cgbProgram((byte) 0x10, (byte) 0, (byte) 0x18, (byte) 0xFE); // STOP; JR -2
+        GbCore normal = new GbCore();
+        normal.loadRom(image);
+        GbCore fast = new GbCore();
+        fast.loadRom(image);
+        fast.machine().write(0xFF4D, 1);
+        fast.stepFrame();
+        check("Game Boy Color KEY1: armed STOP selects double speed and clears the arm bit",
+                fast.machine().read(0xFF4D) == 0xFE && fast.machine().read(0xFF44) == 144);
+        normal.stepFrame();
+        short[] samples = new short[2048];
+        int normalSamples = normal.readAudio(samples, 0, samples.length);
+        int fastSamples = fast.readAudio(samples, 0, samples.length);
+        check("Game Boy Color double speed: CPU divider advances twice as fast at the same LCD/APU rate",
+                normal.machine().read(0xFF4D) == 0x7E && normal.machine().read(0xFF44) == 144
+                && normalSamples > 0 && Math.abs(normalSamples - fastSamples) <= 1
+                && fast.machine().read(0xFF04) <= 1);
+        GbCore restored = new GbCore();
+        restored.loadRom(image);
+        restored.loadState(fast.saveState());
+        check("Game Boy Color state: double-speed mode survives a fresh load",
+                restored.machine().read(0xFF4D) == 0xFE);
     }
 
     private static void gbLcdOffYields() throws Exception {

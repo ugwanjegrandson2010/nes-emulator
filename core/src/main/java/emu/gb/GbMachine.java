@@ -24,6 +24,8 @@ public final class GbMachine {
     final boolean colorMode;
     private final byte[] wram;
     private int wramBank;
+    private boolean doubleSpeed;
+    private boolean speedSwitchArmed;
     final byte[] hram = new byte[0x7F];
     int ie;
     int ifRegister;
@@ -72,6 +74,8 @@ public final class GbMachine {
         joypadLines = 0x0F;
         frameCount = 0;
         wramBank = 0;
+        doubleSpeed = false;
+        speedSwitchArmed = false;
         ppu.reset();
         apu.reset();
         cpu.reset();
@@ -100,10 +104,11 @@ public final class GbMachine {
     }
 
     void tick(int cycles) {
-        frameCycles += cycles;
+        int dots = doubleSpeed ? cycles / 2 : cycles;
+        frameCycles += dots;
         timerTick(cycles);
-        apu.tick(cycles);
-        for (int i = 0; i < cycles; i++) {
+        apu.tick(dots);
+        for (int i = 0; i < dots; i++) {
             ppu.step();
         }
         if (serialPending) {
@@ -114,6 +119,15 @@ public final class GbMachine {
                 serialControl &= 0x7F;
                 requestInterrupt(INT_SERIAL);
             }
+        }
+    }
+
+    // https://gbdev.io/pandocs/CGB_Registers.html#ff4d--spd-cgb-mode-only-prepare-speed-switch
+    void switchSpeed() {
+        if (speedSwitchArmed) {
+            speedSwitchArmed = false;
+            doubleSpeed = !doubleSpeed;
+            divCounter = 0;
         }
     }
 
@@ -276,6 +290,8 @@ public final class GbMachine {
             case 0xFF07: return tac | 0xF8;
             case 0xFF0F: return ifRegister | 0xE0;
             case 0xFF46: return 0xFF;
+            case 0xFF4D:
+                return colorMode ? 0x7E | (doubleSpeed ? 0x80 : 0) | (speedSwitchArmed ? 1 : 0) : 0xFF;
             case 0xFF4F: return colorMode ? 0xFE | ppu.vramBank : 0xFE;
             case 0xFF68: case 0xFF69: case 0xFF6A: case 0xFF6B:
                 return colorMode ? ppu.readPalette(address) : 0xFF;
@@ -322,7 +338,7 @@ public final class GbMachine {
                 serialControl = value;
                 if ((value & 0x80) != 0) {
                     serialPending = true;
-                    serialTimer = 4096;  // one byte at 8192 Hz
+                    serialTimer = colorMode && (value & 2) != 0 ? 128 : 4096;
                 }
                 return;
             case 0xFF04:
@@ -347,6 +363,9 @@ public final class GbMachine {
                 }
                 return;
             }
+            case 0xFF4D:
+                if (colorMode) speedSwitchArmed = (value & 1) != 0;
+                return;
             case 0xFF4F:
                 if (colorMode) ppu.vramBank = value & 1;
                 return;
@@ -419,7 +438,11 @@ public final class GbMachine {
         ppu.saveState(out);
         apu.saveState(out);
         cart.saveState(out);
-        if (colorMode) out.writeByte(wramBank);
+        if (colorMode) {
+            out.writeByte(wramBank);
+            out.writeBoolean(doubleSpeed);
+            out.writeBoolean(speedSwitchArmed);
+        }
     }
 
     void loadState(DataInputStream in) throws IOException {
@@ -456,7 +479,11 @@ public final class GbMachine {
         ppu.loadState(in);
         apu.loadState(in);
         cart.loadState(in);
-        if (colorMode) wramBank = in.readUnsignedByte() & 7;
+        if (colorMode) {
+            wramBank = in.readUnsignedByte() & 7;
+            doubleSpeed = in.readBoolean();
+            speedSwitchArmed = in.readBoolean();
+        }
         ppu.frameReady = false;
     }
 }

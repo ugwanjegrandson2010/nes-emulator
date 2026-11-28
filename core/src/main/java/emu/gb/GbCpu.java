@@ -348,6 +348,7 @@ public final class GbCpu {
             case 0x10:  // STOP
                 fetch();
                 tick(4);
+                bus.switchSpeed();
                 break;
             case 0x11: setDe(fetch16()); tick(12); break;
             case 0x12: bus.write(de(), a); tick(8); break;
