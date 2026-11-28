@@ -1,6 +1,8 @@
 package emu.android;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -8,12 +10,15 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import emu.CoreRegistry;
+import emu.DreamcastHandoff;
 
 import java.io.File;
 import java.io.IOException;
@@ -60,7 +65,21 @@ public final class MainActivity extends Activity {
         addCoreChip(cores, "GB / GBC", Ui.coreColor("game boy"));
         addCoreChip(cores, "GBA", Ui.coreColor("advance"));
         addCoreChip(cores, "NDS", Ui.coreColor("ds"));
-        root.addView(cores);
+        addCoreChip(cores, "Dreamcast*", Ui.coreColor("dreamcast"));
+
+        HorizontalScrollView coreScroll = new HorizontalScrollView(this);
+        coreScroll.setHorizontalScrollBarEnabled(false);
+        coreScroll.addView(cores, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(coreScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView externalHint = Ui.text(this,
+                "* Dreamcast images open in an installed Flycast app, not in a MilliEmu core.",
+                11, Ui.TEXT_FAINT, false);
+        externalHint.setGravity(Gravity.CENTER_HORIZONTAL);
+        externalHint.setPadding(0, Ui.dp(this, 4), 0, 0);
+        root.addView(externalHint);
 
         root.addView(Ui.spacer(this, 18));
 
@@ -87,6 +106,17 @@ public final class MainActivity extends Activity {
         bios.setOnClickListener(v -> pickFile(REQUEST_DS_BIOS));
         root.addView(bios);
 
+        Button dreamcast = new Button(this);
+        dreamcast.setText("Open Dreamcast disc in Flycast…");
+        dreamcast.setAllCaps(false);
+        dreamcast.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                pickFile(REQUEST_OPEN);
+            }
+        });
+        root.addView(dreamcast);
+
         root.addView(Ui.spacer(this, 22));
 
         // ---- recent list --------------------------------------------------
@@ -95,7 +125,8 @@ public final class MainActivity extends Activity {
         recentLabel.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 10));
         root.addView(recentLabel);
 
-        emptyHint = Ui.text(this, "No ROMs yet — open a .nes, .gb, .gbc, .gba or .nds file to start.\n\n"
+        emptyHint = Ui.text(this, "No ROMs yet — open a .nes, .gb, .gbc, .gba, .nds, .sfc or .smc file to start.\n\n"
+                + "Dreamcast .chd, .cdi, .zip and .7z images open in Flycast.\n\n"
                 + "Everything runs locally: no network, no accounts, no ads.", 14, Ui.TEXT_DIM, false);
         emptyHint.setPadding(Ui.dp(this, 4), 0, Ui.dp(this, 4), 0);
         emptyHint.setLineSpacing(Ui.dp(this, 4), 1f);
@@ -143,7 +174,19 @@ public final class MainActivity extends Activity {
             String name = CoreRegistry.coreNameFor(extension);
             sb.append(name == null ? extension.toUpperCase() : name);
         }
-        return sb.length() == 0 ? "none" : sb.toString();
+        if (sb.length() > 0) {
+            sb.append(", ");
+        }
+        sb.append(DreamcastHandoff.DISPLAY_NAME).append(" (");
+        String[] dreamcastExtensions = DreamcastHandoff.selfContainedExtensions();
+        for (int i = 0; i < dreamcastExtensions.length; i++) {
+            if (i > 0) {
+                sb.append(", ");
+            }
+            sb.append('.').append(dreamcastExtensions[i]);
+        }
+        sb.append(')');
+        return sb.toString();
     }
 
     private void refreshRecent() {
@@ -246,6 +289,10 @@ public final class MainActivity extends Activity {
             return;
         }
         String displayName = RomLibrary.displayName(this, uri);
+        if (DreamcastHandoff.isDreamcastImage(displayName)) {
+            openDreamcastImage(uri, displayName);
+            return;
+        }
         if (!CoreRegistry.isSupported(displayName)) {
             toast("Unsupported file type. Supported: " + supportedCoreList());
             return;
@@ -255,6 +302,28 @@ public final class MainActivity extends Activity {
             startEmulator(rom);
         } catch (IOException e) {
             toast("Could not read the ROM: " + e.getMessage());
+        }
+    }
+
+    private void openDreamcastImage(Uri uri, String displayName) {
+        if (!DreamcastHandoff.isSelfContainedImage(displayName)) {
+            toast("This .cue or .gdi image needs companion tracks. Open its folder in Flycast.");
+            return;
+        }
+        // An explicit component lets the content URI bypass Flycast's file-scheme VIEW filter.
+        // FLAG_GRANT_READ_URI_PERMISSION forwards the read access returned by the document picker.
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setComponent(new ComponentName(
+                DreamcastHandoff.PACKAGE_NAME, DreamcastHandoff.ACTIVITY_CLASS));
+        intent.setPackage(DreamcastHandoff.PACKAGE_NAME);
+        intent.setDataAndType(uri, "application/octet-stream");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivity(intent);
+        } catch (ActivityNotFoundException e) {
+            toast("Install Flycast to open Dreamcast discs");
+        } catch (SecurityException e) {
+            toast("Flycast could not read the selected disc image");
         }
     }
 

@@ -1,16 +1,18 @@
 # MilliEmu — a multi-system emulator for Android
 
-MilliEmu is an Android emulator **hub**: a shell that plays games through pluggable emulation
-cores, written in plain Java with no third-party code. NES and Game Boy have the broadest
-test coverage; treat GBA, Nintendo DS, and SNES as experimental. MilliEmu has five cores:
+MilliEmu is an Android emulator **hub** with five built-in emulation cores written in plain Java
+with no third-party code. NES and Game Boy have the broadest test coverage; treat GBA, Nintendo DS,
+and SNES as experimental. A separate, clearly labeled Dreamcast handoff opens single-file disc
+images in an installed Flycast app. MilliEmu does not embed Flycast or claim it as a built-in core.
 
-| Core | Systems | Files |
+| Core or handoff | Systems | Files |
 | --- | --- | --- |
 | `nes` | NES / Famicom | `.nes` |
-| `gb` | Game Boy (DMG) | `.gb`, `.gbc` (DMG-compatible games) |
+| `gb` | Game Boy / Game Boy Color | `.gb`, `.gbc` |
 | `gba` | Game Boy Advance | `.gba` |
-| `nds` | Nintendo DS (2D, unencrypted ROMs) | `.nds` |
+| `nds` | Nintendo DS (2D; homebrew and optional KEY1 decryption) | `.nds` |
 | `sfc` | Super Nintendo | `.sfc`, `.smc` |
+| `DreamcastHandoff` (external) | Dreamcast through Flycast | `.chd`, `.cdi`, `.zip`, `.7z` |
 
 ![Nova the Squirrel running](artifacts/nova-f1200.png)
 ![dmg-acid2 running on the Game Boy core](artifacts/gb-acid2.png)
@@ -38,8 +40,9 @@ hardware targets are all different.
 What *does* exist, and what RetroArch, Lemuroid and Pizza Boy are built on, is exactly this
 project's shape: **one hub + one core per platform**. Games distributed as console ROMs (the
 overwhelming majority of classic-style indie/homebrew titles) run through the core for that
-console. This repo now has five of them, and the hub itself needed no changes to gain the
-second and third.
+console. This repo has five built-in cores. Dreamcast uses an explicit external handoff because
+embedding Flycast would add a GPL-2.0 native C++ engine and an NDK build to a dependency-free Java
+app.
 
 ## What is implemented
 
@@ -55,16 +58,22 @@ second and third.
 | Mappers | 0 (NROM), 1 (MMC1), 2 (UxROM), 3 (CNROM), 4 (MMC3+IRQ), 7 (AxROM) |
 | Save states | Full machine state, single slot per game |
 
-### Game Boy (DMG) core
+### Game Boy and Game Boy Color core
 
 | Area | Status |
 | --- | --- |
 | Sharp LR35902 CPU (all opcodes + CB prefix) | Complete, hardware cycle counts, EI delay, HALT bug |
 | PPU (background, window, 8×8 and 8×16 sprites, 10-per-line, DMG priority) | Complete, line renderer |
+| CGB PPU (banked VRAM, BG attributes, 8 BG and 8 OBJ palettes, RGB555 output) | Implemented |
+| CGB memory (WRAM banks, VRAM banks, double-speed KEY1, GDMA and HBlank DMA) | Implemented with approximate timing |
 | APU (2× pulse incl. sweep, wave, noise, envelopes, frame sequencer) | Complete |
 | Timer, DIV, joypad, serial, VBlank/STAT/LYC interrupts | Complete |
 | Cartridges | ROM-only, MBC1, MBC2, MBC3, MBC5 |
-| Save states | Full machine state, single slot per game |
+| Save states | Full machine state, single slot per game; DMG v1 and CGB v2 |
+
+Native CGB mode is selected from the cartridge header. CGB-only games run in color mode; dual-mode
+games also run in color mode by default. A v1 DMG state switches a dual-mode game back to DMG mode,
+while a v2 state restores native color mode. Tools can request DMG mode with `new GbCore(true)`.
 
 ### Nintendo DS core
 
@@ -79,7 +88,8 @@ second and third.
 | 2D engines (main + sub): text backgrounds 16/256 colour, affine backgrounds, OAM sprites (4/8bpp, flips, priority), 15-bit bitmap mode 5 | Complete |
 | BIOS calls used by homebrew: Div, CpuSet/CpuFastSet, BitUnPack, LZ77, Run-Length, Halt/VBlankIntrWait | Complete |
 | Save states | Single slot per game; not all hardware state is saved |
-| 3D engine, sound hardware, commercial KEY1-encrypted ROMs, ARM7 firmware images | **Not implemented** (see limitations) |
+| KEY1 secure-area decryption | Optional; requires a user-supplied 16 KiB ARM7 BIOS |
+| 3D engine, sound hardware, ARM7 firmware images | **Not implemented** (see limitations) |
 
 
 ### Game Boy Advance core
@@ -117,7 +127,7 @@ fills a map and enables BG1 — the core renders exactly the expected 50 % white
 which proves the CPU → VRAM → PPU → framebuffer path. Public PeterLemon demos boot and run too,
 though their text screens are not pixel-exact.
 
-### Cores that could be added next
+### Built-in cores that could be added next
 
 The hub only needs one new `EmulatorCore` per system; nothing in the UI changes. In rough order of
 effort versus payoff for a Java, dependency-free codebase:
@@ -130,13 +140,16 @@ effort versus payoff for a Java, dependency-free codebase:
 | Neo Geo Pocket (Colour) | TLCS-900H + K2GE |
 | WonderSwan | V30MZ (8086-like) + custom LCD |
 | Atari 2600 / 7800 | 6507/6502 (have it) + TIA/MARIA; tiny ROMs make it a good next step |
-| Game Boy Color (full) | Extend the existing GB core: CGB palettes, double speed, HDMA |
+| Dreamcast (embedded) | Vendor a GPL-2.0 native engine, add NDK/JNI, and bridge audio, video, input, and saves |
 | Commodore 64 | 6510 + VIC-II + SID (audio is the hard part) |
 | PlayStation | MIPS R3000 + GTE + CD-ROM; a different order of magnitude, not planned |
 | Nintendo 64 | MIPS R4300i + RSP/RDP microcode; the largest project on this list |
 
-All five cores are plain Java 8 with zero dependencies, so the exact sources compile for Android
-and for the JVM test harness.
+Native Game Boy Color support is already built into `gb`. Dreamcast is not a built-in core: see
+[Dreamcast external handoff](#dreamcast-external-handoff) for the integration boundary.
+
+All five built-in cores are plain Java 8 with zero dependencies, so the exact sources compile for
+Android and for the JVM test harness.
 
 ## Prerequisites
 
@@ -149,7 +162,9 @@ and for the JVM test harness.
   sdkmanager "platforms;android-34" "build-tools;34.0.0" "platform-tools"
   ```
 - **Gradle 8.7** — or just use the included wrapper (`./gradlew`), which downloads it.
-- No NDK, no native code, no third-party libraries and no network permissions.
+- MilliEmu itself needs no NDK, native code, third-party libraries, or network permissions.
+- **Optional:** install the Flycast app (`com.flycast.emulator`) to use the Dreamcast handoff. No
+  Flycast source, APK, BIOS, firmware, or commercial game is bundled.
 
 ## Build and install
 
@@ -170,9 +185,19 @@ Signing is configured from `keystore.properties` (committed on purpose, see the 
 If that file is absent the release APK is built unsigned, which Android will not install — use
 the debug build in that case.
 
-On the device: **Open ROM…**, pick a `.nes`, `.gb`, `.gbc`, `.gba`, `.nds`, `.sfc` or `.smc` file, play. The core is chosen from
-the file extension; the gamepad appears over the video and `Save` / `Load` write a state file
-next to the app's private data.
+On the device:
+
+1. Select **Open ROM…** and pick a `.nes`, `.gb`, `.gbc`, `.gba`, `.nds`, `.sfc`, or `.smc` file.
+   MilliEmu chooses the core from the file extension. The gamepad appears over the video, and
+   `Save` / `Load` write a state file next to the app's private data.
+2. For an encrypted retail `.nds` image, select **Import DS ARM7 BIOS…** once and choose an
+   exactly 16 KiB ARM7 BIOS dump that you are legally allowed to use. MilliEmu stores it in
+   app-private storage and uses it only for KEY1 secure-area decryption. Homebrew images do not
+   need a BIOS.
+3. For a single-file Dreamcast image, select **Open Dreamcast disc in Flycast…** and choose a
+   `.chd`, `.cdi`, `.zip`, or `.7z` file. MilliEmu forwards the document URI to an installed
+   Flycast app. For `.cue` or `.gdi` discs, open the containing folder directly in Flycast so it
+   can read the companion tracks.
 
 ## Run the verification suite
 
@@ -210,6 +235,13 @@ A successful run reports `0 failed`. The suite covers these systems:
 - **MBC1 banking**, **APU output**, and a byte-identical **save-state** round trip.
 - **LCD off/on** — the frame loop returns while the screen is off and resumes VBlank interrupts
   when the screen turns back on.
+- **cgb-acid2** — Matt Currie's CGB conformance test, compared pixel-for-pixel against the
+  upstream reference image.
+- **CGB banked state, double speed, and video DMA** — WRAM/VRAM banks, palettes, KEY1 timing,
+  GDMA, HBlank DMA, cancellation, and state restoration.
+- **Dual-mode save migration** — a v1 DMG state resumes in DMG mode without losing data, a v2
+  state resumes in CGB mode, truncated states leave the running state intact, and CGB-only
+  cartridges reject DMG states.
 
 **Nintendo DS and shared ARM CPU**
 
@@ -223,10 +255,14 @@ cartridge loader, memory map and both picture engines:
   LDM/STM, block-transfer writeback, MRS/MSR, BX, SWI dispatch, IRQ entry *and* exception return.
 - **Thumb decoding**: MOV/CMP/ADD/SUB immediate, LSL, conditional branches, BL, BX LR, and
   stack-relative word transfers on ARM7 and ARM9.
-- **Machine level**: cartridge header parsing, refusal of encrypted retail images, private
-  ARM9 DTCM vs shared main RAM, text background rendering through palette + tile map +
-  `DISPCNT`, the sub engine on the second screen, OAM sprites, mode 5 direct colour, the
-  ARM9→ARM7 IPC FIFO handshake, and a byte-identical save-state round trip.
+- **Machine level**: cartridge header parsing, private ARM9 DTCM vs shared main RAM, text
+  background rendering through palette + tile map + `DISPCNT`, the sub engine on the second
+  screen, OAM sprites, mode 5 direct colour, the ARM9→ARM7 IPC FIFO handshake, and a
+  byte-identical save-state round trip.
+- **KEY1 secure area**: encrypted images require a 16 KiB BIOS, a wrong BIOS is rejected,
+  independently generated ciphertext decrypts and runs its ARM9 boot code without mutating the
+  source ROM, and pre-decrypted images still load without a BIOS. The vector uses synthetic bytes;
+  no vendor firmware is committed.
 
 A third-party ROM is not committed, but the core boots **Rockwrestler**, a public NDS test ROM:
 it loads, runs its ARM9/ARM7 initialisation (stack setup, CP15, TCM, IPC reset), executes its
@@ -241,6 +277,12 @@ not yet finish that ROM's full suite — see the limitations.
   core. Older states still load but leave SRAM unchanged because they don't contain it.
 - **SNES save states** — restore work RAM, cartridge SRAM, and CPU registers into a fresh core.
 
+**Dreamcast handoff**
+
+- Pure-JVM checks cover case-insensitive recognition of self-contained and multipart image names,
+  the external component name, and immutable extension lists. No Dreamcast game data or native
+  library is needed.
+
 These are targeted regression checks, not game-compatibility tests.
 
 Headless tools in `tools/` render frames to PNG without a phone:
@@ -251,7 +293,10 @@ java -cp build/classes:/tmp FrameDump game.nes out.png 180
 java -cp build/classes:/tmp GbDump game.gb out.png 300
 javac -cp build/classes -d /tmp tools/NdsRun.java
 java -cp build/classes:/tmp NdsRun game.nds 120 out.png
+java -cp build/classes:/tmp NdsRun encrypted.nds 120 out.png BIOS7_PATH
 ```
+
+Replace `BIOS7_PATH` with the path to your exactly 16 KiB ARM7 BIOS dump.
 
 `NdsRun` also prints both CPUs' state, the instruction throughput and how much of the frame is
 non-black, which is how the Rockwrestler run above was measured.
@@ -265,6 +310,7 @@ sheet (`artifacts/gb-suite.png` is that sheet for the test suite).
 core/   plain Java 8, zero dependencies — this is the emulator
   emu/EmulatorCore.java     the contract the UI uses
   emu/CoreRegistry.java     extension -> core factory (the hub's plug-in point)
+  emu/DreamcastHandoff.java external Flycast handoff metadata (not an EmulatorCore)
   emu/nes/                  6502, 2C02 PPU, 2A03 APU, iNES mappers, machine, save states
   emu/gb/GbCpu.java         LR35902: opcodes, cycle counts, EI delay, HALT bug
   emu/gb/GbPpu.java         160x144 LCD: BG/window/sprites, STAT/LYC, 456-dot lines
@@ -298,7 +344,7 @@ two threads ever touch machine state. Frames are paced to 60 Hz, audio writes pr
 back-pressure that keeps sync, and the video is letterboxed to the core's aspect ratio (4:3 for
 the NES, 10:9 for the Game Boy).
 
-### Adding a fourth platform
+### Adding a built-in platform
 
 1. Write `MyCore implements EmulatorCore` (load, step one frame, framebuffer, audio, buttons,
    save state).
@@ -312,6 +358,10 @@ the NES, 10:9 for the Game Boy).
    activity drives it through the same interface. This is exactly how the Game Boy and the
    Nintendo DS were added — no changes to the UI code beyond using the core's aspect ratio.
 
+An external handoff follows a different path: `DreamcastHandoff` identifies the supported files,
+`MainActivity` starts the installed app, and the manifest declares package visibility. It never
+creates an `EmulatorCore`.
+
 ## Known limitations (measured, not guessed)
 
 **NES**
@@ -323,19 +373,24 @@ the NES, 10:9 for the Game Boy).
 - **Mappers are limited to 0, 1, 2, 3, 4, 7.** Unknown mappers fall back to NROM and will not
   boot correctly.
 
-**Game Boy**
+**Game Boy / Game Boy Color**
 
-- **Monochrome DMG only.** Game Boy Color exclusive ROMs are rejected with a clear error;
-  CGB-compatible games run in DMG mode (no colour palettes). There is no CGB double-speed mode.
 - **No boot ROM**, so the Nintendo logo animation is skipped — registers start in their
   post-boot state, which is what games expect.
 - **`mem_timing` fails (3 sub-tests).** Instruction *totals* are exact (`instr_timing` passes),
   but individual memory accesses inside an instruction are not spread across their exact
   T-cycles, so blargg's sub-instruction bus-timing test detects the difference. No known game
   depends on it.
+- **CGB speed switching and video DMA use approximate timing.** The hardware transition pause and
+  exact per-dot DMA stalls are not modelled.
+- **CGB conformance is narrow.** `cgb-acid2` matches pixel-for-pixel; no commercial CGB cartridge
+  has been verified.
 - **No link cable, no RTC, no MBC3 clock.** MBC3 carts work as ROM+RAM; time-based events stay
   at their initial values.
 - **No battery saves**: cartridge RAM lives in memory and in save states, not in a `.sav` file.
+- **Save states are mode-tagged.** Version 1 stores DMG state and version 2 stores CGB state.
+  Dual-mode cartridges can resume legacy v1 states by switching to DMG mode; CGB-only cartridges
+  reject DMG states.
 
 **Nintendo DS**
 
@@ -343,18 +398,18 @@ the NES, 10:9 for the Game Boy).
   draw their 3D layers (many homebrew and 2D games are unaffected).
 - **No sound.** The DS audio block (ARM7-driven, 16 channels) is not modelled; `readAudio`
   returns silence rather than noise.
-- **Unencrypted ROMs only.** Retail cartridges store the start of the ARM9 program encrypted with
-  Nintendo's KEY1 stream cipher, which needs the Blowfish tables that are not in this repo. Such
-  images are detected and refused with a clear message instead of hanging. Homebrew `.nds` files
-  load normally.
+- **Retail compatibility is unverified.** KEY1 decryption reads the secure-area seed table from a
+  16 KiB ARM7 BIOS dump that you import yourself. No vendor BIOS or commercial game is bundled.
+  Decryption does not add the missing 3D engine, sound, firmware, cartridge commands, or accurate
+  IRQ/IPC behavior, so an encrypted image can still fail to boot or play.
 - **No BIOS firmware.** The parts of the firmware homebrew actually uses are emulated in place
   (IRQ trampoline, the Div/CpuSet/LZ77/RL/BitUnPack SWIs, Halt/VBlankIntrWait), but anything that
   probes the real BIOS will see stubs.
 - **VRAM is kept as the four default windows** rather than a full bank mapper, so unusual custom
   bank layouts (main-engine OBJ in a non-default window, extended palettes) are not supported.
 - **Verified end to end against one public test ROM** (Rockwrestler boots and runs its init and
-  CPU suite, but does not finish its full suite). No commercial DS game has been run through this
-  core, and none can be without KEY1 decryption.
+  CPU suite, but does not finish its full suite). No commercial DS game has been verified through
+  this core.
 - **Speed:** the JVM harness runs the DS at roughly 55–65 fps on one desktop core, so a mid-range
   phone will be near or below full speed.
 
@@ -380,6 +435,30 @@ the NES, 10:9 for the Game Boy).
   will differ.
 - **Verified with hand-written and public demo ROMs**, not with commercial cartridges.
 
+### Dreamcast external handoff
+
+- **No embedded core.** MilliEmu does not include Flycast source, native libraries, or APK. Flycast
+  2.7 is GPL-2.0 and uses native C++; bundling it would change this repository's build and license
+  obligations.
+- **Self-contained images only.** The handoff accepts `.chd`, `.cdi`, `.zip`, and `.7z`. It
+  recognizes `.cue` and `.gdi` but asks you to open the containing folder directly in Flycast
+  because those formats need companion track files.
+- **No bundled app or media.** Install Flycast separately and supply your own lawfully obtained
+  disc images.
+- **Verification boundary.** The JVM suite checks the handoff metadata. The upstream parallel-dc
+  headless suite passed during research, but MilliEmu has no on-device Flycast run, no commercial
+  game verification, and no claim that any emulator is bug-free.
+
+The external app is [Flycast 2.7](https://github.com/flyinghead/flycast/tree/v2.7), distributed
+under [GPL-2.0](https://github.com/flyinghead/flycast/blob/v2.7/LICENSE). The handoff uses its
+exported `MainActivity`, `ACTION_VIEW` URI forwarding, and `content://` storage support. See the
+[upstream manifest](https://github.com/flyinghead/flycast/blob/v2.7/shell/android-studio/flycast/src/main/AndroidManifest.xml),
+[`BaseGLActivity`](https://github.com/flyinghead/flycast/blob/v2.7/shell/android-studio/flycast/src/main/java/com/flycast/emulator/BaseGLActivity.java),
+and [`android_storage.h`](https://github.com/flyinghead/flycast/blob/v2.7/shell/android-studio/flycast/src/main/jni/src/android_storage.h).
+Android 11+ package visibility follows the [`<queries>` reference](https://developer.android.com/guide/topics/manifest/queries-element)
+and [package visibility guide](https://developer.android.com/training/package-visibility/declaring);
+URI forwarding uses [`FLAG_GRANT_READ_URI_PERMISSION`](https://developer.android.com/reference/android/content/Intent#FLAG_GRANT_READ_URI_PERMISSION).
+
 **App**
 
 - **One save-state slot per game**, no rewind, no netplay, no turbo.
@@ -392,14 +471,16 @@ the NES, 10:9 for the Game Boy).
 
 - NES: Klaus Dormann's 6502 functional test, `nestest.nes`/`nestest.log`, blargg's instr_test-v5.
 - Game Boy: blargg's cpu_instrs (11 sub-tests), instr_timing and halt_bug, plus Matt Currie's
-  dmg-acid2. `gb/expected/` holds the reference screens the suite compares against; the
-  dmg-acid2 reference is the upstream `img/reference-dmg.png`.
+  dmg-acid2 and cgb-acid2. `gb/expected/` holds the reference screens the suite compares against;
+  the dmg-acid2 reference is the upstream `img/reference-dmg.png`. The cgb-acid2 ROM, reference
+  image, and MIT license notice are in `core/src/test/resources/roms/gb/`.
 - Game Boy Advance: none committed — `jsmolka/gba-tests` ROMs are downloaded into `/tmp` when
   running the headless tools.
 - Super Nintendo: none committed — the PPU check uses a ROM generated on the fly by a short
   Python script, and the PeterLemon demos are downloaded when needed.
-- Nintendo DS: nothing to commit — the DS ROMs used by the suite are built inside the test in
-  memory, so the DS checks need no third-party binaries at all.
+- Nintendo DS: nothing to commit — the DS ROMs and synthetic KEY1 BIOS vector used by the suite
+  are built inside the test in memory, so the DS checks need no third-party binaries at all.
+- Dreamcast: nothing to commit — the handoff checks use file names only.
 
 They are test fixtures, not playable games. The NES screenshot uses *Nova the Squirrel*, an
 open-source homebrew game that is not included in this repository.

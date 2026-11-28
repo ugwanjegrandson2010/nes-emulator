@@ -1,5 +1,39 @@
 # MilliEmu 1.3 — five systems, a real DS fix, and a proper look
 
+## Unreleased source changes
+
+These changes are on `main` but are **not** in `MilliEmu-1.3.apk`.
+
+### Added
+
+- Native Game Boy Color mode with banked memory, color palettes, double-speed switching, GDMA,
+  HBlank DMA, and mode-tagged save states.
+- Optional KEY1 secure-area decryption for Nintendo DS images when you import an exactly 16 KiB
+  ARM7 BIOS dump. No vendor BIOS or commercial ROM is bundled.
+- An explicit external Dreamcast handoff for `.chd`, `.cdi`, `.zip`, and `.7z` images. It opens
+  an installed Flycast app; it does not embed a Dreamcast core.
+- Regression checks for CGB conformance, legacy DMG save migration, DS KEY1 vectors, and Dreamcast
+  handoff metadata.
+
+### Fixed
+
+- SNES save states restore SRAM, work RAM, and CPU registers with the correct stream layout.
+- The Game Boy frame loop yields while the LCD is off.
+- Shared ARM Thumb stack-relative word stores execute on both GBA and DS CPUs.
+- GBA mode 5 renders both framebuffer pages at 160×128, and GBA save states include cartridge SRAM
+  while remaining compatible with older states.
+
+### Verification
+
+- The dependency-free JVM suite reports **106 passed, 0 failed**.
+- `:app:assembleDebug` and `:app:assembleRelease` succeed with Gradle 8.7, Android Gradle Plugin
+  8.4.0, JDK 17, and SDK 34. The 297,159-byte debug APK contains no native libraries and declares
+  no app permissions; the release APK is signed with the committed `CN=MilliEmu` key.
+- An upstream parallel-dc headless suite passed during research; MilliEmu does not ship that core.
+- No on-device Android run or commercial-game compatibility test was performed. The release APK
+  built from this tree is **not** published as a numbered release; the downloadable `MilliEmu-1.3.apk`
+  predates these changes.
+
 MilliEmu now runs **NES, Game Boy, Game Boy Advance, Nintendo DS and Super Nintendo** through the
 same hub. Two of those cores are new in this release, the DS core got the two bugs that made
 Rockwrestler look frozen, and the app finally has its own icon and a coloured interface.

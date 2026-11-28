@@ -3,6 +3,11 @@
 
     <!-- No permissions: ROMs are read through the system document picker (SAF). -->
 
+    <!-- Android 11+ package visibility for the optional Flycast handoff. -->
+    <queries>
+        <package android:name="com.flycast.emulator" />
+    </queries>
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"

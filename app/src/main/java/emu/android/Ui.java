@@ -40,6 +40,9 @@ final class Ui {
         if (name.contains("nes")) {
             return 0xFFFFB454;
         }
+        if (name.contains("dreamcast")) {
+            return 0xFFFF8C42;
+        }
         return ACCENT;
     }
 

@@ -1,5 +1,6 @@
 package emu.test;
 
+import emu.DreamcastHandoff;
 import emu.gb.GbApu;
 import emu.gb.GbCartridge;
 import emu.gb.GbCore;
@@ -69,6 +70,7 @@ public final class TestRunner {
         cgbLegacyState();
         cgbDoubleSpeed();
         cgbVramDma();
+        externalDreamcastHandoff();
         gbLcdOffYields();
         gbMappers();
         gbApuOutput();
@@ -809,6 +811,33 @@ public final class TestRunner {
             check("Game Boy Color: color-only cartridge cannot load a monochrome save",
                     colorOnly.name().equals("Game Boy Color"));
         }
+    }
+
+    private static void externalDreamcastHandoff() {
+        check("Dreamcast handoff recognizes self-contained disc images",
+                DreamcastHandoff.isDreamcastImage("Game.CHD")
+                        && DreamcastHandoff.isSelfContainedImage("game.cdi")
+                        && DreamcastHandoff.isSelfContainedImage("game.zip")
+                        && DreamcastHandoff.isSelfContainedImage("game.7z")
+                        && !DreamcastHandoff.isSelfContainedImage(null)
+                        && !DreamcastHandoff.isSelfContainedImage("game.")
+                        && !DreamcastHandoff.isSelfContainedImage("chd"));
+        check("Dreamcast handoff identifies multipart images without claiming they are self-contained",
+                DreamcastHandoff.isDreamcastImage("game.cue")
+                        && DreamcastHandoff.isDreamcastImage("game.GDI")
+                        && !DreamcastHandoff.isSelfContainedImage("game.cue")
+                        && !DreamcastHandoff.isSelfContainedImage("game.GDI")
+                        && !DreamcastHandoff.isDreamcastImage("notes.txt"));
+        check("Dreamcast handoff names the external Flycast component",
+                DreamcastHandoff.DISPLAY_NAME.contains("external")
+                        && DreamcastHandoff.DISPLAY_NAME.contains("Flycast")
+                        && DreamcastHandoff.PACKAGE_NAME.equals("com.flycast.emulator")
+                        && DreamcastHandoff.ACTIVITY_CLASS.equals("com.flycast.emulator.MainActivity"));
+        String[] extensions = DreamcastHandoff.selfContainedExtensions();
+        extensions[0] = "modified";
+        check("Dreamcast handoff does not expose its extension list for mutation",
+                Arrays.equals(DreamcastHandoff.selfContainedExtensions(),
+                        new String[]{"chd", "cdi", "zip", "7z"}));
     }
 
     private static byte[] cgbProgram(byte... program) throws IOException {
