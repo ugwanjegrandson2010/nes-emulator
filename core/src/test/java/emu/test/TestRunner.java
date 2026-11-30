@@ -104,6 +104,12 @@ public final class TestRunner {
                 TestRunner.check(name, ok, detail);
             }
         });
+        DcTests.run(new DcTests.Reporter() {
+            @Override
+            public void check(String name, boolean ok, String detail) {
+                TestRunner.check(name, ok, detail);
+            }
+        });
 
         long millis = System.currentTimeMillis() - start;
         System.out.println();

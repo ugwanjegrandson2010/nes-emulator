@@ -1,5 +1,6 @@
 package emu;
 
+import emu.dc.DcCore;
 import emu.gb.GbCore;
 import emu.gm.GmCore;
 import emu.gba.GbaCore;
@@ -106,6 +107,12 @@ public final class CoreRegistry {
             @Override
             public EmulatorCore create() {
                 return new PmCore();
+            }
+        });
+        register("gdi", "Dreamcast", new Factory() {
+            @Override
+            public EmulatorCore create() {
+                return new DcCore();
             }
         });
     }

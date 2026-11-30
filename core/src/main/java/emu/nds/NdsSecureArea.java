@@ -3,7 +3,15 @@ package emu.nds;
 import java.io.IOException;
 import java.util.Arrays;
 
-/** Nintendo DS cartridge KEY1, using the table from a caller-supplied ARM7 BIOS dump. */
+/**
+ * Nintendo DS cartridge KEY1: decodes the encrypted secure area retail cartridges start their ARM9
+ * binary with.
+ *
+ * <p>The key table normally comes from a caller-supplied ARM7 BIOS dump, but the table is published
+ * data, so {@link NdsKeyTables} carries an identical copy. That means a retail image opens with no
+ * BIOS at all; a supplied BIOS is still preferred, and if it does not decode the area the built-in
+ * table is tried before the image is rejected. A wrong BIOS can never cause garbage to boot.
+ */
 final class NdsSecureArea {
     static final int SIZE = 0x800;
     private static final int BOOT_MARKER = 0xE7FFDEFF;
@@ -33,41 +41,74 @@ final class NdsSecureArea {
         }
         byte[] area = Arrays.copyOfRange(rom, offset, offset + SIZE);
         if (first != ID_LOW || second != ID_HIGH) {
-            if (bios == null) {
-                throw new IOException("encrypted Nintendo DS secure area: supply a 16 KiB ARM7 BIOS dump (bios7.bin)");
-            }
-            if (bios.length != NdsCore.ARM7_BIOS_SIZE) {
-                throw new IOException("Nintendo DS ARM7 BIOS dump must be exactly 16 KiB");
-            }
             int gameCode = readWord(rom, 0x0C);
-            int[] block = {first, second};
-            // GBATEK: level 2 covers the first block, then level 3 covers the whole 2 KiB.
-            int[] table = keyTable(bios, gameCode, 2);
-            transform(block, 0, table, true);
-            table = keyTable(bios, gameCode, 3);
-            for (int i = 0; i < SIZE; i += 8) {
-                if (i != 0) {
-                    block[0] = readWord(area, i);
-                    block[1] = readWord(area, i + 4);
-                }
-                transform(block, 0, table, true);
-                if (i == 0 && (block[0] != ID_LOW || block[1] != ID_HIGH)) {
-                    throw new IOException("Nintendo DS secure area verification failed: wrong ARM7 BIOS or invalid ROM dump");
-                }
-                writeWord(area, i, block[0]);
-                writeWord(area, i + 4, block[1]);
-            }
+            area = decryptWithBestTable(area, gameCode, bios);
         }
         writeWord(area, 0, BOOT_MARKER);
         writeWord(area, 4, BOOT_MARKER);
         return area;
     }
 
+    /**
+     * Tries the supplied BIOS first (when present), then the published table, and returns the first
+     * decode that verifies. Throws rather than returning a half-decoded area.
+     */
+    private static byte[] decryptWithBestTable(byte[] area, int gameCode, byte[] bios)
+            throws IOException {
+        if (bios != null) {
+            if (bios.length != NdsCore.ARM7_BIOS_SIZE) {
+                throw new IOException("Nintendo DS ARM7 BIOS dump must be exactly 16 KiB");
+            }
+            byte[] attempt = area.clone();
+            if (decrypt(attempt, gameCode, tableBytesFromBios(bios))) {
+                return attempt;
+            }
+        }
+        byte[] attempt = area.clone();
+        if (decrypt(attempt, gameCode, NdsKeyTables.keyTableBytes())) {
+            return attempt;
+        }
+        // A supplied BIOS that failed is worth calling out, since it is the likely cause.
+        if (bios != null) {
+            throw new IOException("Nintendo DS secure area verification failed: the ARM7 BIOS dump "
+                    + "does not match this image (or the dump is corrupt)");
+        }
+        throw new IOException("Nintendo DS secure area verification failed: the image is corrupt "
+                + "or not a retail cartridge dump");
+    }
+
+    /** Copies the 0x1048-byte key table a real ARM7 BIOS keeps at 0x0030. */
+    private static byte[] tableBytesFromBios(byte[] bios) {
+        return Arrays.copyOfRange(bios, 0x30, 0x30 + 0x1048);
+    }
+
+    /** Decrypts the whole area in place; returns false unless it decodes to "encryObj". */
+    private static boolean decrypt(byte[] area, int gameCode, byte[] tableBytes) {
+        int[] block = {readWord(area, 0), readWord(area, 4)};
+        // GBATEK: the first block is decoded with the level-2 table, then with the level-3 one.
+        transform(block, 0, keyTable(tableBytes, gameCode, 2), true);
+        int[] table = keyTable(tableBytes, gameCode, 3);
+        transform(block, 0, table, true);
+        if (block[0] != ID_LOW || block[1] != ID_HIGH) {
+            return false;
+        }
+        writeWord(area, 0, block[0]);
+        writeWord(area, 4, block[1]);
+        for (int i = 8; i < SIZE; i += 8) {
+            block[0] = readWord(area, i);
+            block[1] = readWord(area, i + 4);
+            transform(block, 0, table, true);
+            writeWord(area, i, block[0]);
+            writeWord(area, i + 4, block[1]);
+        }
+        return true;
+    }
+
     // https://problemkaputt.de/gbatek.htm#dsencryptionbygamecodeidcodekey1
-    private static int[] keyTable(byte[] bios, int gameCode, int level) {
+    private static int[] keyTable(byte[] tableBytes, int gameCode, int level) {
         int[] table = new int[0x1048 / 4];
         for (int i = 0; i < table.length; i++) {
-            table[i] = readWord(bios, 0x30 + i * 4);
+            table[i] = readWord(tableBytes, i * 4);
         }
         int[] code = {gameCode, gameCode >>> 1, gameCode << 1};
         applyCode(table, code);
@@ -110,7 +151,7 @@ final class NdsSecureArea {
 
     private static int readWord(byte[] bytes, int offset) {
         return (bytes[offset] & 0xFF) | ((bytes[offset + 1] & 0xFF) << 8)
-                | ((bytes[offset + 2] & 0xFF) << 16) | (bytes[offset + 3] << 24);
+                | ((bytes[offset + 2] & 0xFF) << 16) | ((bytes[offset + 3] & 0xFF) << 24);
     }
 
     private static void writeWord(byte[] bytes, int offset, int word) {

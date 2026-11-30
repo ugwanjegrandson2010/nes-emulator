@@ -1,3 +1,44 @@
+# MilliEmu 1.5 — keyless DS decryption and a Dreamcast core
+
+Released 2026-11-30.
+
+- **Package:** `emu.android` · **Android 5.0+ (API 21)** · no permissions, no network
+- **Size:** 266,938 bytes
+- **SHA-256:** `4895577c362979a10c38fa84d138bbc507e29d4b4bc7fd45d929d8892e5a4b38`
+- **Signed:** v1 + v2 schemes, self-signed key `CN=MilliEmu` (committed in `keystore/`)
+
+## Encrypted retail DS ROMs open without a BIOS
+
+1.4 could decode a secure area but only with a user-supplied 16 KiB ARM7 BIOS, so a retail image
+still failed to load on a fresh install. 1.5 carries the published 1042-word KEY1 table
+(`NdsKeyTables`) and uses it automatically:
+
+- Encrypted retail `.nds` images now open on a clean install. No BIOS, no extra step.
+- An imported `bios7.bin` is still tried first and wins when it decodes; if it does not, the
+  built-in table is used, and a genuinely corrupt dump is rejected rather than booting garbage.
+- The ROM file is never written to; decryption happens on a copy in memory.
+- Homebrew, trimmed and already-decrypted images load exactly as before.
+
+## A built-in Dreamcast core
+
+`.gdi` dumps now run in-process in a new `dc` core instead of being refused:
+
+- SH-4 integer CPU with correct branch delay slots, `bsr`/`rts`, MAC multiply and the T flag.
+- 16 MiB main RAM with the SH-4 segment mirrors, and a linear RGB565 framebuffer at 640x480.
+- GDI manifests (2048- and 2352-byte tracks, Mode 1 and Mode 2 Form 1 payloads) and raw ISO data
+  tracks, read through an ISO9660 implementation.
+- The self-boot path copies `1ST_READ.BIN` to `0x8C010000` and starts it there with a stack.
+
+This is a bring-up core, verified with hand-assembled SH-4 programs and synthetic ISO/GDI images.
+It is **not** a way to play commercial GD-ROM games: PowerVR2, AICA audio, the BIOS and interrupt
+handling are not emulated. Those discs still work through the Flycast handoff, which keeps
+`.chd`, `.cdi`, `.zip` and `.7z` and now shares the hub with the built-in core.
+
+## Verification
+
+`217 passed, 0 failed` with `java -cp build/classes:build/test-classes emu.test.TestRunner`,
+covering the 196 checks from 1.4 plus 21 new Dreamcast checks and the new BIOS-free KEY1 path.
+
 # MilliEmu 1.4 — encrypted DS carts and seven systems
 
 Released 2026-11-28. This is the first release that contains the Nintendo DS KEY1 work and every

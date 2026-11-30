@@ -69,7 +69,7 @@ public final class MainActivity extends Activity {
         addCoreChip(cores, "Virtual Boy", Ui.coreColor("virtual boy"));
         addCoreChip(cores, "Pokémon Mini", Ui.coreColor("pokemon mini"));
         addCoreChip(cores, "GameMaker", Ui.coreColor("gamemaker"));
-        addCoreChip(cores, "Dreamcast*", Ui.coreColor("dreamcast"));
+        addCoreChip(cores, "Dreamcast", Ui.coreColor("dreamcast"));
 
         HorizontalScrollView coreScroll = new HorizontalScrollView(this);
         coreScroll.setHorizontalScrollBarEnabled(false);
@@ -79,7 +79,8 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView externalHint = Ui.text(this,
-                "* Dreamcast images open in an installed Flycast app, not in a MilliEmu core.",
+                "Dreamcast .gdi discs run in the built-in core; .chd, .cdi and zip images open in an "
+                        + "installed Flycast app.",
                 11, Ui.TEXT_FAINT, false);
         externalHint.setGravity(Gravity.CENTER_HORIZONTAL);
         externalHint.setPadding(0, Ui.dp(this, 4), 0, 0);
@@ -111,7 +112,7 @@ public final class MainActivity extends Activity {
         root.addView(bios);
 
         Button dreamcast = new Button(this);
-        dreamcast.setText("Open Dreamcast disc in Flycast…");
+        dreamcast.setText("Open Dreamcast disc…");
         dreamcast.setAllCaps(false);
         dreamcast.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -130,7 +131,7 @@ public final class MainActivity extends Activity {
         root.addView(recentLabel);
 
         emptyHint = Ui.text(this, "No ROMs yet — open a .nes, .gb, .gbc, .gba, .nds, .ds, .sfc, .smc, "
-                + ".vb, .vboy or .min ROM, or a GameMaker data.win file, to start.\n\n"
+                + ".vb, .vboy, .min or .gdi image, or a GameMaker data.win file, to start.\n\n"
                 + "Dreamcast .chd, .cdi, .zip and .7z images open in Flycast.\n\n"
                 + "Everything runs locally: no network, no accounts, no ads.", 14, Ui.TEXT_DIM, false);
         emptyHint.setPadding(Ui.dp(this, 4), 0, Ui.dp(this, 4), 0);
@@ -298,25 +299,27 @@ public final class MainActivity extends Activity {
             return;
         }
         String displayName = RomLibrary.displayName(this, uri);
+        // A built-in core wins: .gdi runs in-process, while compressed Dreamcast images that no
+        // core can open are handed to an installed Flycast app.
+        if (CoreRegistry.isSupported(displayName)) {
+            try {
+                File rom = library.importRom(uri, displayName);
+                startEmulator(rom);
+            } catch (IOException e) {
+                toast("Could not read the ROM: " + e.getMessage());
+            }
+            return;
+        }
         if (DreamcastHandoff.isDreamcastImage(displayName)) {
             openDreamcastImage(uri, displayName);
             return;
         }
-        if (!CoreRegistry.isSupported(displayName)) {
-            toast("Unsupported file type. Supported: " + supportedCoreList());
-            return;
-        }
-        try {
-            File rom = library.importRom(uri, displayName);
-            startEmulator(rom);
-        } catch (IOException e) {
-            toast("Could not read the ROM: " + e.getMessage());
-        }
+        toast("Unsupported file type. Supported: " + supportedCoreList());
     }
 
     private void openDreamcastImage(Uri uri, String displayName) {
         if (!DreamcastHandoff.isSelfContainedImage(displayName)) {
-            toast("This .cue or .gdi image needs companion tracks. Open its folder in Flycast.");
+            toast("This .cue image needs companion tracks. Open its folder in Flycast.");
             return;
         }
         // An explicit component lets the content URI bypass Flycast's file-scheme VIEW filter.

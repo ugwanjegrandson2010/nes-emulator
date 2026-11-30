@@ -2,6 +2,7 @@ package emu.test;
 
 import emu.nds.NdsCore;
 import emu.nds.NdsCpu;
+import emu.nds.NdsKeyTables;
 import emu.nds.NdsMachine;
 
 import java.util.ArrayList;
@@ -674,9 +675,7 @@ public final class NdsTests {
             write32(rom, i + 4, 0x0926048C);
         }
         NdsCore core = new NdsCore();
-        check(reporter, "DS KEY1: encrypted image requires ARM7 BIOS",
-                secureAreaError(core, rom, null).contains("supply a 16 KiB"), "");
-        check(reporter, "DS KEY1: wrong BIOS does not boot garbage",
+        check(reporter, "DS KEY1: a wrong ARM7 BIOS is rejected instead of booting garbage",
                 secureAreaError(core, rom, new byte[0x4000]).contains("verification failed"), "");
         /*
          * Known-answer vector. With this synthetic BIOS the ciphertext above decrypts to
@@ -704,6 +703,115 @@ public final class NdsTests {
         core.stepFrame();
         check(reporter, "DS KEY1: pre-decrypted image still loads without BIOS",
                 core.machine().cpu9.r[0] == 42, "");
+
+        /*
+         * A retail image whose secure area was encrypted with the published key table must open
+         * with no BIOS at all. The ciphertext here is produced by an independent copy of the
+         * GBATEK algorithm, so this exercises the built-in table rather than a self round trip.
+         */
+        byte[] retail = new byte[0x4800];
+        write32(retail, 0x0C, 0x54534554);      // game code "TEST"
+        write32(retail, 0x20, 0x4000);
+        write32(retail, 0x24, 0x02000008);      // entry: past the emulated boot marker
+        write32(retail, 0x28, 0x02000000);
+        write32(retail, 0x2C, 0x800);
+        byte[] retailArea = new byte[0x800];
+        write32(retailArea, 0, 0x72636E65);     // "encr"
+        write32(retailArea, 4, 0x6A624F79);     // "yObj"
+        write32(retailArea, 8, 0xE3A0002A);     // MOV r0, #42
+        write32(retailArea, 12, 0xEAFFFFFE);    // B .
+        encryptArea(retailArea, 0x54534554);
+        System.arraycopy(retailArea, 0, retail, 0x4000, 0x800);
+        NdsCore retailCore = new NdsCore();
+        retailCore.loadRom(retail);
+        retailCore.stepFrame();
+        check(reporter, "DS KEY1: retail image decrypts with no ARM7 BIOS",
+                retailCore.machine().cpu9.r[0] == 42,
+                "r0=" + retailCore.machine().cpu9.r[0]);
+    }
+
+    /**
+     * Independent GBATEK encrypt path for building retail-shaped fixtures. It mirrors the order the
+     * loader decodes: level 3 over the body, then level 3 and level 2 over the first block.
+     */
+    private static void encryptArea(byte[] area, int gameCode) {
+        byte[] tableBytes = NdsKeyTables.keyTableBytes();
+        int[] table3 = testKeyTable(tableBytes, gameCode, 3);
+        int[] block = new int[2];
+        for (int i = 8; i < area.length; i += 8) {
+            block[0] = readWord(area, i);
+            block[1] = readWord(area, i + 4);
+            testTransform(block, table3);
+            writeWord(area, i, block[0]);
+            writeWord(area, i + 4, block[1]);
+        }
+        block[0] = readWord(area, 0);
+        block[1] = readWord(area, 4);
+        testTransform(block, table3);
+        testTransform(block, testKeyTable(tableBytes, gameCode, 2));
+        writeWord(area, 0, block[0]);
+        writeWord(area, 4, block[1]);
+    }
+
+    private static int[] testKeyTable(byte[] tableBytes, int gameCode, int level) {
+        int[] table = new int[0x1048 / 4];
+        for (int i = 0; i < table.length; i++) {
+            table[i] = readWord(tableBytes, i * 4);
+        }
+        int[] code = {gameCode, gameCode >>> 1, gameCode << 1};
+        testApplyCode(table, code);
+        testApplyCode(table, code);
+        if (level == 3) {
+            code[1] <<= 1;
+            code[2] >>>= 1;
+            testApplyCode(table, code);
+        }
+        return table;
+    }
+
+    private static void testApplyCode(int[] table, int[] code) {
+        int[] pair = {code[1], code[2]};
+        testTransform(pair, table);
+        code[1] = pair[0];
+        code[2] = pair[1];
+        pair = new int[]{code[0], code[1]};
+        testTransform(pair, table);
+        code[0] = pair[0];
+        code[1] = pair[1];
+        for (int i = 0; i < 18; i++) {
+            table[i] ^= Integer.reverseBytes(code[i & 1]);
+        }
+        int[] block = new int[2];
+        for (int i = 0; i < table.length; i += 2) {
+            testTransform(block, table);
+            table[i] = block[1];
+            table[i + 1] = block[0];
+        }
+    }
+
+    private static void testTransform(int[] block, int[] table) {
+        int y = block[0];
+        int x = block[1];
+        for (int i = 0; i < 16; i++) {
+            int z = x ^ table[i];
+            int f = table[18 + (z >>> 24)] + table[274 + ((z >>> 16) & 0xFF)];
+            f = (f ^ table[530 + ((z >>> 8) & 0xFF)]) + table[786 + (z & 0xFF)];
+            x = y ^ f;
+            y = z;
+        }
+        block[0] = x ^ table[16];
+        block[1] = y ^ table[17];
+    }
+
+    private static int readWord(byte[] bytes, int offset) {
+        return (bytes[offset] & 0xFF) | ((bytes[offset + 1] & 0xFF) << 8)
+                | ((bytes[offset + 2] & 0xFF) << 16) | ((bytes[offset + 3] & 0xFF) << 24);
+    }
+
+    private static void writeWord(byte[] bytes, int offset, int word) {
+        for (int i = 0; i < 4; i++) {
+            bytes[offset + i] = (byte) (word >>> (i * 8));
+        }
     }
 
     private static String secureAreaError(NdsCore core, byte[] rom, byte[] bios) {

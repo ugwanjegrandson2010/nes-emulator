@@ -55,11 +55,11 @@ public final class EmulatorActivity extends Activity implements EmulatorView.Lis
             return;
         }
         try {
-            byte[] rom = readFile(romFile);
             if (core instanceof NdsCore) {
-                ((NdsCore) core).loadRom(rom, library.readDsBios());
+                ((NdsCore) core).loadRom(readFile(romFile), library.readDsBios());
             } else {
-                core.loadRom(rom);
+                // Pass the file: a Dreamcast GDI needs its sibling track files.
+                core.loadRom(romFile);
             }
         } catch (IOException e) {
             toast("Could not load ROM: " + e.getMessage());

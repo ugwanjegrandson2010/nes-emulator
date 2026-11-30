@@ -1,22 +1,23 @@
 # MilliEmu — a multi-system emulator for Android
 
-MilliEmu is an Android emulator **hub** with seven console emulation cores and one PC-game runtime,
+MilliEmu is an Android emulator **hub** with eight console emulation cores and one PC-game runtime,
 all written in plain Java with no third-party code. NES and Game Boy have the broadest test
-coverage; treat GBA, Nintendo DS, SNES, Virtual Boy, Pokémon Mini and GameMaker as experimental. A separate, clearly labeled
-Dreamcast handoff opens single-file disc images in an installed Flycast app. MilliEmu does not
-embed Flycast or claim it as a built-in core.
+coverage; treat GBA, Nintendo DS, SNES, Virtual Boy, Pokémon Mini, GameMaker and Dreamcast as
+experimental. The Dreamcast core boots the disc's own `1ST_READ.BIN`; compressed disc images it
+cannot read are handed to an installed Flycast app instead. MilliEmu does not embed Flycast.
 
 | Core or handoff | Systems | Files |
 | --- | --- | --- |
 | `nes` | NES / Famicom | `.nes` |
 | `gb` | Game Boy / Game Boy Color | `.gb`, `.gbc` |
 | `gba` | Game Boy Advance | `.gba` |
-| `nds` | Nintendo DS (2D; homebrew and optional KEY1 decryption) | `.nds`, `.ds` |
+| `nds` | Nintendo DS (2D; homebrew and encrypted retail images) | `.nds`, `.ds` |
 | `sfc` | Super Nintendo | `.sfc`, `.smc` |
 | `vb` | Virtual Boy (mono V810 core) | `.vb`, `.vboy` |
 | `pm` | Pokémon Mini | `.min` |
 | `gm` | GameMaker: Studio 1.x PC games (2D, partial VM) | `data.win` |
-| `DreamcastHandoff` (external) | Dreamcast through Flycast | `.chd`, `.cdi`, `.zip`, `.7z` |
+| `dc` | Dreamcast (SH-4 + GD-ROM bring-up; see limitations) | `.gdi` |
+| `DreamcastHandoff` (external) | Compressed Dreamcast images through Flycast | `.chd`, `.cdi`, `.zip`, `.7z` |
 
 ![Nova the Squirrel running](artifacts/nova-f1200.png)
 ![dmg-acid2 running on the Game Boy core](artifacts/gb-acid2.png)
@@ -24,17 +25,18 @@ embed Flycast or claim it as a built-in core.
 ## Install it without building anything
 
 Download the signed APK from the [Releases page](https://github.com/ugwanjegrandson2010/nes-emulator/releases/latest) —
-`MilliEmu-1.4.apk`, ~250 KB, Android 5.0+ — copy it to your phone, tap it, allow
+`MilliEmu-1.5.apk`, ~261 KB, Android 5.0+ — copy it to your phone, tap it, allow
 "install unknown apps" for your file manager, and open it. No JDK, SDK, Gradle or Android Studio
 required.
 
-**Warning:** The `1.4` APK uses a public signing key committed in `keystore/`. A matching
+**Warning:** The `1.5` APK uses a public signing key committed in `keystore/`. A matching
 signature does not prove an APK came from this project. Use the linked release page, not a
 third-party mirror.
 
-**Encrypted DS ROMs:** import an exactly 16 KiB ARM7 BIOS (`bios7.bin`) with **Import DS ARM7
-BIOS…** on the hub, then open the `.nds` image. The ROM is decrypted in memory; nothing is written
-back to your file. No BIOS or commercial ROM is bundled.
+**Encrypted DS ROMs** open directly: the published KEY1 key table is built in, so no BIOS is
+needed. Importing an exactly 16 KiB ARM7 BIOS (`bios7.bin`) with **Import DS ARM7 BIOS…** is
+optional and is tried first when present. The ROM is decrypted in memory; nothing is written back
+to your file, and no BIOS or commercial ROM is bundled.
 
 ---
 
@@ -48,9 +50,9 @@ hardware targets are all different.
 What *does* exist, and what RetroArch, Lemuroid and Pizza Boy are built on, is exactly this
 project's shape: **one hub + one core per platform**. Games distributed as console ROMs (the
 overwhelming majority of classic-style indie/homebrew titles) run through the core for that
-console. This repo has seven built-in cores. Dreamcast uses an explicit external handoff because
-embedding Flycast would add a GPL-2.0 native C++ engine and an NDK build to a dependency-free Java
-app.
+console. This repo has eight built-in cores. Compressed Dreamcast images use an explicit external handoff
+because embedding Flycast would add a GPL-2.0 native C++ engine and an NDK build to a
+dependency-free Java app; `.gdi` dumps run in this project's own SH-4 core.
 
 ## What is implemented
 
@@ -96,15 +98,36 @@ while a v2 state restores native color mode. Tools can request DMG mode with `ne
 | 2D engines (main + sub): text backgrounds 16/256 colour, affine backgrounds, OAM sprites (4/8bpp, flips, priority), 15-bit bitmap mode 5 | Complete |
 | BIOS calls used by homebrew: Div, CpuSet/CpuFastSet, BitUnPack, LZ77, Run-Length, Halt/VBlankIntrWait | Complete |
 | Save states | Single slot per game; not all hardware state is saved |
-| KEY1 secure-area decryption | Optional; requires a user-supplied 16 KiB ARM7 BIOS |
+| KEY1 secure-area decryption | Built in (published key table); a supplied ARM7 BIOS is used when present |
 | 3D engine, sound hardware, ARM7 firmware images | **Not implemented** (see limitations) |
 
 Retail DS images keep the first 2 KiB of ARM9 code — the secure area at ROM offset `0x4000` —
-encrypted with KEY1. The core decrypts that area in memory using the key table from a real ARM7
-BIOS: import an exactly 16 KiB `bios7.bin` from the hub, then open the image. The KEY1 key schedule
-and block transform are checked against GBATEK's algorithm and melonDS's `Key1_Decrypt`, and the
-suite includes a known-answer vector that decrypts to `encryObj`, `MOV r0,#42`, `B .`. Decrypted,
-trimmed and homebrew images load without a BIOS.
+encrypted with KEY1. The core decrypts that area in memory with the published 1042-word key table
+(`NdsKeyTables`), so **an encrypted retail image opens with no BIOS at all**. Importing an exactly
+16 KiB `bios7.bin` from the hub is still supported and is tried first; if it does not decode the
+area, the built-in table is used and a genuinely bad dump is rejected instead of booting garbage.
+The KEY1 key schedule and block transform are checked against GBATEK's algorithm and melonDS's
+`Key1_Decrypt`; the suite carries a known-answer vector that decrypts to `encryObj`, `MOV r0,#42`,
+`B .`, plus a retail-shaped image that must decrypt with no BIOS argument. Decrypted, trimmed and
+homebrew images load unchanged.
+
+### Dreamcast core
+
+| Area | Status |
+| --- | --- |
+| SH-4 integer CPU: data processing, all addressing modes, branches with correct delay slots, MAC multiply, T flag | Implemented |
+| 16 MiB main RAM with the SH-4 P1/P2/P3 segment mirrors | Implemented |
+| GD-ROM: GDI manifests (2048- and 2352-byte tracks, Mode 1 and Mode 2 Form 1 payloads) and raw ISO data tracks | Implemented |
+| ISO9660 reader; self-boot path that loads `1ST_READ.BIN` at `0x8C010000` | Implemented |
+| Video: linear RGB565 framebuffer in VRAM, output at 640x480 (4:3) | Implemented |
+| Save states | CPU registers and picture; main RAM is not saved |
+| PowerVR2, AICA audio, GD-ROM command interface/BIOS, interrupts, MMU, FPU | **Not implemented** (see limitations) |
+
+This is a bring-up core, in the same spirit as the Virtual Boy and Pokémon Mini cores: it runs real
+SH-4 code and reads real disc images in-process, verified with hand-assembled programs and
+synthetic ISO/GDI fixtures. It is not a path to playing commercial GD-ROM games — those need the
+PowerVR2 display list processor, AICA, and the BIOS, which are not emulated. Compressed images
+(`.chd`, `.cdi`, `.zip`, `.7z`) still go to the Flycast handoff.
 
 ### Game Boy Advance core
 
@@ -208,7 +231,7 @@ effort versus payoff for a Java, dependency-free codebase:
 | Neo Geo Pocket (Colour) | TLCS-900H + K2GE |
 | WonderSwan | V30MZ (8086-like) + custom LCD |
 | Atari 2600 / 7800 | 6507/6502 (have it) + TIA/MARIA; tiny ROMs make it a good next step |
-| Dreamcast (embedded) | Vendor a GPL-2.0 native engine, add NDK/JNI, and bridge audio, video, input, and saves |
+| Dreamcast (fully playable) | PowerVR2 display lists and rasteriser, AICA, BIOS and GD-ROM protocol — the built-in core stops short of these |
 | Commodore 64 | 6510 + VIC-II + SID (audio is the hard part) |
 | PlayStation | MIPS R3000 + GTE + CD-ROM; a different order of magnitude, not planned |
 | Nintendo 64 | MIPS R4300i + RSP/RDP microcode; the largest project on this list |
@@ -216,7 +239,7 @@ effort versus payoff for a Java, dependency-free codebase:
 Native Game Boy Color support is already built into `gb`. Dreamcast is not a built-in core: see
 [Dreamcast external handoff](#dreamcast-external-handoff) for the integration boundary.
 
-All seven console cores and the GameMaker runtime are plain Java 8 with zero dependencies, so the
+All eight console cores and the GameMaker runtime are plain Java 8 with zero dependencies, so the
 exact sources compile for Android and for the JVM test harness.
 
 ## Prerequisites
@@ -259,14 +282,13 @@ On the device:
    or a GameMaker `data.win` file.
    MilliEmu chooses the core from the file extension. The gamepad appears over the video, and
    `Save` / `Load` write a state file next to the app's private data.
-2. For an encrypted retail `.nds` image, select **Import DS ARM7 BIOS…** once and choose an
-   exactly 16 KiB ARM7 BIOS dump that you are legally allowed to use. MilliEmu stores it in
-   app-private storage and uses it only for KEY1 secure-area decryption. Homebrew images do not
-   need a BIOS.
-3. For a single-file Dreamcast image, select **Open Dreamcast disc in Flycast…** and choose a
-   `.chd`, `.cdi`, `.zip`, or `.7z` file. MilliEmu forwards the document URI to an installed
-   Flycast app. For `.cue` or `.gdi` discs, open the containing folder directly in Flycast so it
-   can read the companion tracks.
+2. Encrypted retail `.nds` images now open directly — no BIOS needed. **Import DS ARM7 BIOS…** is
+   optional: a real 16 KiB `bios7.bin` is tried first when one is installed, and is only ever used
+   for KEY1 decryption. Nothing is written back to the ROM.
+3. A Dreamcast `.gdi` disc opens in the built-in core; keep its track files next to the manifest.
+   For `.chd`, `.cdi`, `.zip`, or `.7z`, select **Open Dreamcast disc…** and MilliEmu forwards the
+   document URI to an installed Flycast app instead. A `.cue` needs its companion tracks, so open
+   that folder directly in Flycast.
 
 ## Run the verification suite
 
@@ -368,6 +390,16 @@ not yet finish that ROM's full suite — see the limitations.
 - Draw calls `draw_self`, and the test checks the exact ARGB pixel in the framebuffer.
 - A save-state round trip restores the room, instance variables and VM position.
 - A bytecode-17 file is rejected instead of being misread.
+
+**Dreamcast core**
+
+- Hand-assembled SH-4 programs cover mov/add/sub, shifts, extu/exts, `mul.l`, PC-relative literals,
+  load/store, `cmp/eq` with `bt`, a countdown loop, and both branch-delay and `bsr`/`rts` semantics.
+- A synthetic ISO9660 image is read back byte-for-byte; a GDI manifest with 2352-byte Mode 1
+  sectors is unwrapped and read the same way.
+- The boot path loads `1ST_READ.BIN` at `0x8C010000` and the program runs to a known register value;
+  a disc without `1ST_READ.BIN` is refused.
+- A program writing an RGB565 pixel into VRAM must reach the ARGB framebuffer.
 
 **Dreamcast handoff**
 
