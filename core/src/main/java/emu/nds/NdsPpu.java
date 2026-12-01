@@ -284,10 +284,13 @@ public final class NdsPpu {
         }
         int displayMode = (dispcnt >> 16) & 3;
         if (displayMode == 2) {
+            // "VRAM display": the screen is a 256x192 16bpp bitmap at the start of LCDC VRAM.
+            // Homebrew that needs no tile engine at all (rockwrestler's menu, for example) uses it.
             renderVramDisplay(engine, bgVram);
             return;
         }
         if (displayMode == 3) {
+            // "Main memory display": same layout, but taken from the main engine's bitmap base.
             int base = ((dispcnt >> 18) & 3) * 0x20000;
             renderMemoryDisplay(engine, bgVram, base);
             return;
@@ -304,6 +307,7 @@ public final class NdsPpu {
                     continue;
                 }
                 if (bg == 0 && engine.primary && gpu3d != null && gpu3d.hasContent()) {
+                    // on the main engine BG0 is the 3D layer, not a tile plane
                     continue;
                 }
                 boolean affine = (mode == 1 && bg == 2) || (mode == 2 && bg >= 2);
@@ -317,6 +321,7 @@ public final class NdsPpu {
 
         if (engine.primary && gpu3d != null && gpu3d.hasContent()
                 && (dispcnt & 0x0008) != 0) {
+            // BG0 of the main engine is the 3D layer; its priority comes from BG0CNT
             render3d(engine, engine.bgcnt(0) & 3, priority);
         }
 
