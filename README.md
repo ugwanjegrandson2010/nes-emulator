@@ -1,9 +1,9 @@
 # MilliEmu — a multi-system emulator for Android
 
-MilliEmu is an Android emulator **hub** with eight console emulation cores and one PC-game runtime,
-all written in plain Java with no third-party code. NES and Game Boy have the broadest test
-coverage; treat GBA, Nintendo DS, SNES, Virtual Boy, Pokémon Mini, GameMaker and Dreamcast as
-experimental. The Dreamcast core boots the disc's own `1ST_READ.BIN`; compressed disc images it
+MilliEmu is an Android emulator **hub** with thirteen emulation cores and one PC-game runtime,
+all written in plain Java with no third-party code. NES, Game Boy and the Sega 8-bit machines have
+the broadest test coverage; treat GBA, Nintendo DS, SNES, Virtual Boy, Pokémon Mini, GameMaker,
+Atari 2600 and Dreamcast as experimental. The Dreamcast core boots the disc's own `1ST_READ.BIN`; compressed disc images it
 cannot read are handed to an installed Flycast app instead. MilliEmu does not embed Flycast.
 
 | Core or handoff | Systems | Files |
@@ -16,6 +16,10 @@ cannot read are handed to an installed Flycast app instead. MilliEmu does not em
 | `vb` | Virtual Boy (mono V810 core) | `.vb`, `.vboy` |
 | `pm` | Pokémon Mini | `.min` |
 | `gm` | GameMaker: Studio 1.x PC games (2D, partial VM) | `data.win` |
+| `sms` | Sega Master System | `.sms` |
+| `gg` | Sega Game Gear | `.gg` |
+| `sg` | Sega SG-1000 | `.sg` |
+| `a26` | Atari 2600 | `.a26` |
 | `dc` | Dreamcast (SH-4 + GD-ROM bring-up; see limitations) | `.gdi` |
 | `DreamcastHandoff` (external) | Compressed Dreamcast images through Flycast | `.chd`, `.cdi`, `.zip`, `.7z` |
 
@@ -25,11 +29,11 @@ cannot read are handed to an installed Flycast app instead. MilliEmu does not em
 ## Install it without building anything
 
 Download the signed APK from the [Releases page](https://github.com/ugwanjegrandson2010/nes-emulator/releases/latest) —
-`MilliEmu-1.5.apk`, ~261 KB, Android 5.0+ — copy it to your phone, tap it, allow
+`MilliEmu-1.6.apk`, ~292 KB, Android 5.0+ — copy it to your phone, tap it, allow
 "install unknown apps" for your file manager, and open it. No JDK, SDK, Gradle or Android Studio
 required.
 
-**Warning:** The `1.5` APK uses a public signing key committed in `keystore/`. A matching
+**Warning:** The `1.6` APK uses a public signing key committed in `keystore/`. A matching
 signature does not prove an APK came from this project. Use the linked release page, not a
 third-party mirror.
 
@@ -50,7 +54,7 @@ hardware targets are all different.
 What *does* exist, and what RetroArch, Lemuroid and Pizza Boy are built on, is exactly this
 project's shape: **one hub + one core per platform**. Games distributed as console ROMs (the
 overwhelming majority of classic-style indie/homebrew titles) run through the core for that
-console. This repo has eight built-in cores. Compressed Dreamcast images use an explicit external handoff
+console. This repo has thirteen built-in cores. Compressed Dreamcast images use an explicit external handoff
 because embedding Flycast would add a GPL-2.0 native C++ engine and an NDK build to a
 dependency-free Java app; `.gdi` dumps run in this project's own SH-4 core.
 
@@ -96,10 +100,12 @@ while a v2 state restores native color mode. Tools can request DMG mode with `ne
 | DMA (all 4 channels per core, immediate and VBlank start), timers (4 per core) | Complete |
 | Keypad input | Complete |
 | 2D engines (main + sub): text backgrounds 16/256 colour, affine backgrounds, OAM sprites (4/8bpp, flips, priority), 15-bit bitmap mode 5 | Complete |
+| 3D geometry engine: command FIFO, four matrix stacks, 16/10-bit and differential vertices, triangle/quad lists and strips, vertex colours, polygon attributes, viewport, depth-tested rasteriser, buffer swap, BG0 compositing | Partial — no textures, lighting, fog, clipping or translucent sorting (see limitations) |
+| Sound: 16 channels (PCM8, PCM16, IMA-ADPCM, PSG square and noise), volume/divider, panning, master volume, 32.768 kHz mono mixer | Complete for playback (capture and microphone are not modelled) |
 | BIOS calls used by homebrew: Div, CpuSet/CpuFastSet, BitUnPack, LZ77, Run-Length, Halt/VBlankIntrWait | Complete |
-| Save states | Single slot per game; not all hardware state is saved |
+| Save states | Single slot per game; not all hardware state is saved (3D and sound state are not) |
 | KEY1 secure-area decryption | Built in (published key table); a supplied ARM7 BIOS is used when present |
-| 3D engine, sound hardware, ARM7 firmware images | **Not implemented** (see limitations) |
+| ARM7 firmware images | **Not implemented** (see limitations) |
 
 Retail DS images keep the first 2 KiB of ARM9 code — the secure area at ROM offset `0x4000` —
 encrypted with KEY1. The core decrypts that area in memory with the published 1042-word key table
@@ -145,6 +151,35 @@ PowerVR2 display list processor, AICA, and the BIOS, which are not emulated. Com
 The ARM core itself is exercised by `jsmolka/gba-tests`: `arm.gba` runs through the conditions,
 branch, flag, shift and data-processing suites (200+ numbered checks) and draws its results
 through the GBA PPU; `shades.gba` renders its gradient through bitmap mode 3.
+
+### Sega Master System, Game Gear and SG-1000 core
+
+| Area | Status |
+| --- | --- |
+| Z80 CPU (all base, CB, ED and DD/FD opcodes, interrupts, EI delay, HALT) | Complete |
+| Master System mode-4 VDP: text backgrounds, 8x8/8x16 sprites, zoom, flips, priority, h-scroll/v-scroll, line and frame interrupts | Complete (192-line display) |
+| Game Gear: 160x144 window, 12-bit palette, START on port 0x00 | Complete |
+| SN76489 PSG: three tone channels and noise, volume attenuation, 44.1 kHz mixing | Complete |
+| Sega bank mapper (0xFFFC-0xFFFF), 8 KiB work RAM, cartridge RAM | Complete |
+| SG-1000: TMS9918A Graphics I/II, Multicolor and Text modes, 32 sprites, 4-per-line limit | Complete |
+| Save states | CPU, RAM, VRAM, CRAM, registers and mapper |
+| FM sound (YM2413), legacy TMS9918 modes on the Master System, 224-line mode, Game Gear scroll lock | **Not implemented** (see limitations) |
+
+The three machines share one Z80 (`emu/z80/Z80.java`) and one PSG, so the CPU and sound paths are
+identical across them. The Master System VDP advances line by line, so mid-frame scroll splits and
+line interrupts behave like the hardware; the SG-1000 renders the complete TMS9918 frame.
+
+### Atari 2600 core
+
+| Area | Status |
+| --- | --- |
+| 6507 CPU (the tested 6502 core with a 13-bit address bus) | Complete |
+| TIA: playfield (PF0-PF2, reflections, score mode, priority), two players, two missiles, ball, NUSIZ copies and widths, REFP, HMOVE, collisions | Implemented, colour-clock stepped |
+| TIA video timing: VSYNC frame boundaries, VBLANK, WSYNC stalling, RSYNC | Implemented |
+| TIA audio: two channels, AUDC/AUDF/AUDV, tone and noise modes at 31.44 kHz | Implemented |
+| RIOT timer and joystick/fire ports | Complete |
+| Cartridges | 2 KiB and 4 KiB images; larger bank-switched images are rejected |
+| Save states | CPU, RAM, TIA registers and framebuffer |
 
 ### Super Nintendo core
 
@@ -225,12 +260,11 @@ effort versus payoff for a Java, dependency-free codebase:
 
 | System | What it needs |
 | --- | --- |
-| Sega Master System / Game Gear | Z80 + VDP — small, would share a CPU with the GB-style line renderer |
 | Sega Genesis / Mega Drive | 68000 + Z80 + VDP; the 68000 is the big piece |
 | PC Engine / TurboGrafx-16 | 65C02 (already have 6502) + HuC6270 VDP |
 | Neo Geo Pocket (Colour) | TLCS-900H + K2GE |
 | WonderSwan | V30MZ (8086-like) + custom LCD |
-| Atari 2600 / 7800 | 6507/6502 (have it) + TIA/MARIA; tiny ROMs make it a good next step |
+| Atari 7800 | MARIA display lists; the 6502 and TIA audio already exist here |
 | Dreamcast (fully playable) | PowerVR2 display lists and rasteriser, AICA, BIOS and GD-ROM protocol — the built-in core stops short of these |
 | Commodore 64 | 6510 + VIC-II + SID (audio is the hard part) |
 | PlayStation | MIPS R3000 + GTE + CD-ROM; a different order of magnitude, not planned |
@@ -239,7 +273,7 @@ effort versus payoff for a Java, dependency-free codebase:
 Native Game Boy Color support is already built into `gb`. Dreamcast is not a built-in core: see
 [Dreamcast external handoff](#dreamcast-external-handoff) for the integration boundary.
 
-All eight console cores and the GameMaker runtime are plain Java 8 with zero dependencies, so the
+All thirteen cores and the GameMaker runtime are plain Java 8 with zero dependencies, so the
 exact sources compile for Android and for the JVM test harness.
 
 ## Prerequisites
@@ -278,8 +312,8 @@ the debug build in that case.
 
 On the device:
 
-1. Select **Open ROM…** and pick a `.nes`, `.gb`, `.gbc`, `.gba`, `.nds`, `.sfc`, or `.smc` file,
-   or a GameMaker `data.win` file.
+1. Select **Open ROM…** and pick a `.nes`, `.gb`, `.gbc`, `.gba`, `.nds`, `.sfc`, `.smc`, `.vb`,
+   `.min`, `.sms`, `.gg`, `.sg`, `.a26` or `.gdi` file, or a GameMaker `data.win` file.
    MilliEmu chooses the core from the file extension. The gamepad appears over the video, and
    `Save` / `Load` write a state file next to the app's private data.
 2. Encrypted retail `.nds` images now open directly — no BIOS needed. **Import DS ARM7 BIOS…** is
@@ -350,6 +384,11 @@ cartridge loader, memory map and both picture engines:
   background rendering through palette + tile map + `DISPCNT`, the sub engine on the second
   screen, OAM sprites, mode 5 direct colour, the ARM9→ARM7 IPC FIFO handshake, and a
   byte-identical save-state round trip.
+- **3D**: a triangle sent through the real geometry FIFO (viewport, polygon attribute, colour and
+  three 16-bit vertices, then a buffer swap) lands on the screen in the right pixels, and the rest
+  of the screen keeps the 2D backdrop.
+- **Sound**: a looping PCM8 channel and a PSG square wave each produce non-silent samples with the
+  expected polarity changes, read back through `NdsCore.readAudio`.
 - **KEY1 secure area**: encrypted images require a 16 KiB BIOS, a wrong BIOS is rejected, a
   known-answer vector cross-checked against GBATEK/melonDS decrypts to the documented ARM9 code,
   the source ROM is not mutated, and pre-decrypted images still load without a BIOS. The vector
@@ -359,6 +398,22 @@ A third-party ROM is not committed, but the core boots **Rockwrestler**, a publi
 it loads, runs its ARM9/ARM7 initialisation (stack setup, CP15, TCM, IPC reset), executes its
 CPU test suite for hundreds of millions of instructions and idles in its per-frame loop. It does
 not yet finish that ROM's full suite — see the limitations.
+
+**Sega Master System, Game Gear, SG-1000 and Atari 2600**
+
+- **Z80**: a hand-assembled program run through the real cartridge bus stores `0x46` for
+  `0x12 + 0x34`, `0x00` after `SLA 0x80`, `0x2345` for a 16-bit add, and `0x00` for `0xFF + 1`.
+- **Master System mode 4**: a program uploaded through the actual VDP control/data ports (mode 4,
+  name table 0x3800, opaque tile data, CRAM) fills the screen with the tile colour; a sprite placed
+  with `Y=50, X=100` lands at column `X-8` on its eight lines and nowhere else.
+- **PSG**: a tone channel at full volume produces a non-silent square wave whose sign changes.
+- **Mapper**: writing `0xFFFE` switches the slot-2 bank (verified with a 64 KiB image), and the
+  Game Gear window is exactly 160x144 with START active low on port 0x00.
+- **SG-1000**: a Graphics I tile and its colour byte uploaded through the TMS9918 ports render as
+  white pixels, and the shared PSG produces sound.
+- **Atari 2600**: a hand-assembled 6507 program proves ADC and zero-page stores, VSYNC frame
+  boundaries, VBLANK gating, a solid playfield reaching the framebuffer, audible TIA output,
+  joystick/fire lines and a save-state round trip; 8 KiB bank-switched images are refused.
 
 **Game Boy Advance and Super Nintendo**
 
@@ -441,6 +496,11 @@ sheet (`artifacts/gb-suite.png` is that sheet for the test suite).
 ```
 core/   plain Java 8, zero dependencies — this is the emulator
   emu/EmulatorCore.java     the contract the UI uses
+  emu/z80/Z80.java          Z80: base, CB, ED, DD/FD, interrupts, EI delay, HALT
+  emu/sms/                  Master System / Game Gear: mode-4 VDP, PSG, mapper, core
+  emu/vdp/Tms9918.java      TMS9918A: Graphics I/II, Multicolor, Text, sprite limit
+  emu/sg/                   SG-1000 machine and core
+  emu/a26/                  6507 bus, TIA, core
   emu/CoreRegistry.java     extension -> core factory (the hub's plug-in point)
   emu/DreamcastHandoff.java external Flycast handoff metadata (not an EmulatorCore)
   emu/nes/                  6502, 2C02 PPU, 2A03 APU, iNES mappers, machine, save states
@@ -534,15 +594,17 @@ creates an `EmulatorCore`.
 
 **Nintendo DS**
 
-- **2D only.** The 3D geometry/rasteriser engine is not implemented, so 3D-heavy games will not
-  draw their 3D layers (many homebrew and 2D games are unaffected).
-- **No sound.** The DS audio block (ARM7-driven, 16 channels) is not modelled; `readAudio`
-  returns silence rather than noise.
-- **Retail compatibility is unverified.** KEY1 decryption reads the key table from a 16 KiB ARM7
-  BIOS dump that you import yourself; no vendor BIOS or commercial game is bundled. Without that
-  BIOS an encrypted image is rejected with a message asking for `bios7.bin`, rather than booting
-  garbage.
-  Decryption does not add the missing 3D engine, sound, firmware, cartridge commands, or accurate
+- **3D is untextured and unlit.** The geometry engine runs polygons through the real FIFO,
+  matrices, viewport and depth buffer, but textures, lighting, toon/highlight shading, fog, edge
+  marking and painter's-order translucent sorting are not modelled. Polygons are filled with
+  their vertex colour, and a polygon with a vertex behind the camera is dropped instead of being
+  clipped. Games that draw their world entirely with textured 3D still look flat and colourless.
+- **Sound is playback only.** All 16 channels decode PCM8, PCM16, IMA-ADPCM, PSG square and noise
+  at 32.768 kHz into a mono mixer, but the DS capture unit, microphone input, surround and the
+  ARM7 timer-driven sample clock edge cases are not modelled.
+- **Retail compatibility is unverified.** Encrypted images decrypt with the built-in published
+  key table, so no BIOS is required; no vendor BIOS or commercial game is bundled.
+  Decryption does not add the missing firmware, cartridge commands, texture unit, or accurate
   IRQ/IPC behavior, so an encrypted image can still fail to boot or play.
 - **No BIOS firmware.** The parts of the firmware homebrew actually uses are emulated in place
   (IRQ trampoline, the Div/CpuSet/LZ77/RL/BitUnPack SWIs, Halt/VBlankIntrWait), but anything that
@@ -554,6 +616,31 @@ creates an `EmulatorCore`.
   this core.
 - **Speed:** the JVM harness runs the DS at roughly 55–65 fps on one desktop core, so a mid-range
   phone will be near or below full speed.
+
+**Sega Master System / Game Gear / SG-1000**
+
+- **PSG only.** The Japanese Master System's YM2413 FM pack and the Game Gear's stereo output are
+  not emulated; every machine plays through the SN76489.
+- **Mode 4 at 192 lines.** The 224-line display variant and legacy TMS9918 modes 0-3 on the Master
+  System are not implemented; Game Gear scroll locking is not applied either.
+- **Sprite collision and overflow flags are approximate**, and the SG-1000's TMS9918 sprite
+  collision flag only notices overlapping sprites, not playfield overlap.
+- **SG-1000 Multicolor mode is approximate** and the SC-3000 keyboard is absent.
+- **Fixed 60 Hz timing**, so PAL-only releases run slightly fast.
+- **Verified with hand-assembled programs and synthetic VRAM scenes**, not with commercial carts.
+
+**Atari 2600**
+
+- **Instruction-granular TIA timing.** WSYNC, VSYNC and mid-line register writes work because the
+  TIA is stepped three colour clocks per CPU cycle, but the last few pixels written by an
+  instruction can land a cycle late. Games that reprogram the TIA every few pixels may show small
+  artefacts.
+- **Approximate colours and audio.** The palette is a generated hue table rather than the measured
+  NTSC curve, and the audio channels approximate the polynomial counters instead of emulating them.
+- **2 KiB and 4 KiB cartridges only.** Bank-switched images (8 KiB and up, "F8"/"F6"/"E0" and the
+  Supercharger) are rejected instead of being executed incorrectly.
+- **No paddles, driving controllers or keyboard.**
+- **Verified with hand-assembled 6507 programs and synthetic scenes**, not with commercial carts.
 
 **Game Boy Advance**
 

@@ -20,7 +20,7 @@ public final class NdsCore implements EmulatorCore {
 
     private NdsMachine machine;
     private NdsCartridge cartridge;
-    private int sampleRate = 44100;
+    private int sampleRate = NdsApu.SAMPLE_RATE;
     private final int[] stacked = new int[NdsPpu.WIDTH * NdsPpu.HEIGHT * 2];
 
     @Override
@@ -112,8 +112,7 @@ public final class NdsCore implements EmulatorCore {
 
     @Override
     public int readAudio(short[] out, int offset, int max) {
-        // the DS sound hardware is not modelled yet: silence rather than noise
-        return 0;
+        return machine == null ? 0 : machine.apu.read(out, offset, max);
     }
 
     @Override

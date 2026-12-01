@@ -46,6 +46,9 @@ public final class NdsTests {
         dsSecondScreen(reporter);
         dsSprites(reporter);
         dsBitmapMode(reporter);
+        dsAudio(reporter);
+        dsPsgAudio(reporter);
+        ds3dGeometry(reporter);
         dsIpcFifo(reporter);
         dsSaveState(reporter);
     }
@@ -948,6 +951,116 @@ public final class NdsTests {
         check(reporter, "DS bitmap mode 5: 15-bit direct colour",
                 frame[0] == 0xFF0000FF && frame[1] == 0xFF000000,
                 Integer.toHexString(frame[0]) + " / " + Integer.toHexString(frame[1]));
+    }
+
+    private static Asm idleProgram() {
+        Asm program = new Asm();
+        program.b(".loop");
+        program.label(".loop").w(0xEAFFFFFE);
+        return program;
+    }
+
+    private static void fifo(NdsMachine machine, int... words) {
+        for (int word : words) {
+            machine.bus9.write32(0x04000400, word);
+        }
+    }
+
+    private static void dsAudio(Reporter reporter) throws Exception {
+        NdsCore core = new NdsCore();
+        core.loadRom(buildRom(idleProgram(), null));
+        NdsMachine machine = core.machine();
+        for (int i = 0; i < 64; i++) {
+            machine.bus7.write8(0x02000000 + i, i < 32 ? 0x60 : 0xA0);
+        }
+        machine.bus7.write32(0x04000500, 0x8000 | 0x7F);   // master enable, full volume
+        machine.bus7.write32(0x04000404, 0x02000000);       // source address
+        machine.bus7.write32(0x04000408, 65025);            // ~32.8 kHz sample rate
+        machine.bus7.write32(0x0400040C, 16);               // 16 words = 64 PCM8 samples
+        machine.bus7.write32(0x04000400,
+                0x80000000 | (1 << 27) | (64 << 16) | 0x7F);  // PCM8, loop, start
+        core.stepFrame();
+        short[] samples = new short[2048];
+        int count = core.readAudio(samples, 0, samples.length);
+        int peak = 0;
+        boolean positive = false;
+        boolean negative = false;
+        for (int i = 0; i < count; i++) {
+            peak = Math.max(peak, Math.abs(samples[i]));
+            positive |= samples[i] > 1000;
+            negative |= samples[i] < -1000;
+        }
+        check(reporter, "DS audio: PCM8 channel produces samples",
+                count > 400 && peak > 2000 && positive && negative,
+                count + " samples, peak " + peak);
+    }
+
+    private static void dsPsgAudio(Reporter reporter) throws Exception {
+        NdsCore core = new NdsCore();
+        core.loadRom(buildRom(idleProgram(), null));
+        NdsMachine machine = core.machine();
+        machine.bus7.write32(0x04000500, 0x8000 | 0x7F);
+        machine.bus7.write32(0x04000488, 65025);            // channel 8 timer
+        machine.bus7.write32(0x0400048C, 0);
+        machine.bus7.write32(0x04000480,
+                0x80000000 | (3 << 29) | (1 << 27) | (3 << 24) | (64 << 16) | 0x7F);
+        core.stepFrame();
+        short[] samples = new short[2048];
+        int count = core.readAudio(samples, 0, samples.length);
+        int peak = 0;
+        int edges = 0;
+        for (int i = 1; i < count; i++) {
+            peak = Math.max(peak, Math.abs(samples[i]));
+            if ((samples[i - 1] < 0) != (samples[i] < 0)) {
+                edges++;
+            }
+        }
+        check(reporter, "DS audio: PSG square wave on channel 8",
+                count > 400 && peak > 2000 && edges > 40,
+                count + " samples, peak " + peak + ", " + edges + " edges");
+    }
+
+    private static void ds3dGeometry(Reporter reporter) throws Exception {
+        NdsCore core = new NdsCore();
+        core.loadRom(buildRom(idleProgram(), null));
+        NdsMachine machine = core.machine();
+        machine.bus9.write32(0x04000008, 0x00000000);       // BG0 priority 0
+        machine.bus9.write32(0x04000000, 0x00000008);       // main BG0 = the 3D layer
+        fifo(machine, 0x60, 0xBFFF0000);                    // viewport 0..255 x 0..191
+        fifo(machine, 0x29, 31 << 16);                      // solid polygon
+        fifo(machine, 0x40, 0);                             // BEGIN_VTXS triangles
+        fifo(machine, 0x20, 0x001F);                        // red
+        fifo(machine, 0x23, 0xF000F000, 0xF000);
+        fifo(machine, 0x23, 0xF0001000, 0xF000);
+        fifo(machine, 0x23, 0x1000F000, 0x1000);
+        fifo(machine, 0x41, 0);                             // END_VTXS
+        fifo(machine, 0x50, 0);                             // SWAP_BUFFERS
+        core.stepFrame();
+        int[] frame = core.framebuffer();
+        int inside = frame[10 * 256 + 10];
+        int outside = frame[200 * 256 + 200];
+        check(reporter, "DS 3D: polygon through the geometry FIFO reaches the screen",
+                inside == 0xFFFF0000, Integer.toHexString(inside));
+        check(reporter, "DS 3D: the rest of the screen keeps the 2D backdrop",
+                outside == 0xFF000000, Integer.toHexString(outside));
+
+        // a quad lying exactly on the far depth plane must still draw where nothing is in front
+        fifo(machine, 0x40, 1);
+        fifo(machine, 0x20, 0x7C00);
+        fifo(machine, 0x23, 0xF000F000, 0x1000);
+        fifo(machine, 0x23, 0xF0001000, 0x1000);
+        fifo(machine, 0x23, 0x10001000, 0x1000);
+        fifo(machine, 0x23, 0x1000F000, 0x1000);
+        fifo(machine, 0x41, 0);
+        fifo(machine, 0x50, 0);
+        core.stepFrame();
+        frame = core.framebuffer();
+        int farPixel = frame[10 * 256 + 200];
+        int nearPixel = frame[10 * 256 + 10];
+        check(reporter, "DS 3D: quad on the far plane fills the empty pixels",
+                (farPixel & 0xFF) > 240 && ((farPixel >>> 16) & 0xFF) < 8
+                        && (nearPixel & 0xFF) > 240 && ((nearPixel >>> 16) & 0xFF) < 8,
+                Integer.toHexString(farPixel) + " / " + Integer.toHexString(nearPixel));
     }
 
     private static void dsIpcFifo(Reporter reporter) throws Exception {

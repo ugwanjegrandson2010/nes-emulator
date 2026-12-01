@@ -79,7 +79,8 @@ public final class EmulatorActivity extends Activity implements EmulatorView.Lis
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(6), dp(6), dp(6), dp(6));
-        bar.setBackground(Ui.roundedGradient(0xCC120C24, 0xCC0A0714, dp(20)));
+        bar.setBackground(Ui.roundedGradient(0xE6120C24, 0xE60A0714, dp(20)));
+        bar.setElevation(dp(6));
         bar.addView(chip("Pause", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -129,8 +130,14 @@ public final class EmulatorActivity extends Activity implements EmulatorView.Lis
         FrameLayout.LayoutParams barParams = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP);
+        barParams.setMargins(dp(8), dp(8), dp(8), 0);
         root.addView(bar, barParams);
         setContentView(root);
+        bar.setTranslationY(-dp(80));
+        bar.setAlpha(0f);
+        bar.animate().translationY(0f).alpha(1f).setStartDelay(120)
+                .setDuration(320).setInterpolator(new android.view.animation.DecelerateInterpolator())
+                .start();
 
         view.attach(core, audio, this);
     }
@@ -214,8 +221,9 @@ public final class EmulatorActivity extends Activity implements EmulatorView.Lis
         chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         chip.setGravity(Gravity.CENTER);
         chip.setPadding(dp(12), dp(7), dp(12), dp(7));
-        chip.setBackground(Ui.roundedOutline(0xB3231A3C, dp(18), 0x66B79BFF, dp(1)));
+        chip.setBackground(Ui.ripple(0xB3231A3C, dp(18), Ui.RIPPLE));
         chip.setOnClickListener(click);
+        Ui.pressable(chip);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         params.rightMargin = dp(6);

@@ -17,6 +17,8 @@ public final class NdsMachine {
     public static final int ARM9_CYCLES_PER_DOT = 12;
 
     public final NdsPpu ppu = new NdsPpu();
+    public final NdsGpu3d gpu3d;
+    public final NdsApu apu;
     public final byte[] mainRam = new byte[4 * 1024 * 1024];
     public final byte[] sharedWram = new byte[0x8000];
     public final byte[] arm7Wram = new byte[0x10000];
@@ -63,9 +65,13 @@ public final class NdsMachine {
     public long frameCount;
     private boolean vblankFlag;
     private boolean pendingRender;
+    private double audioDebt;
 
     public NdsMachine(NdsCartridge cart) {
         this.cart = cart;
+        this.gpu3d = new NdsGpu3d(this);
+        this.apu = new NdsApu(this);
+        this.ppu.gpu3d = gpu3d;
         this.bus9 = new NdsBus(this, true);
         this.bus7 = new NdsBus(this, false);
         this.cpu9 = new NdsCpu(bus9, true);
@@ -104,7 +110,10 @@ public final class NdsMachine {
         frameCount = 0;
         vblankFlag = false;
         pendingRender = false;
+        audioDebt = 0;
         ppu.reset();
+        gpu3d.reset();
+        apu.reset();
 
         // the BIOS leaves a copy of the cartridge header at the top of RAM for both cores
         for (int i = 0; i < NdsCartridge.HEADER_SIZE && i < cart.rom.length; i++) {
@@ -151,6 +160,12 @@ public final class NdsMachine {
             runCycles(DOTS_PER_LINE * ARM9_CYCLES_PER_DOT);
         }
         frameCount++;
+
+        // the sound hardware runs at its own 32.768 kHz clock, about 548 samples per field
+        audioDebt += NdsApu.SAMPLE_RATE / 59.826;
+        int samples = (int) audioDebt;
+        audioDebt -= samples;
+        apu.run(samples);
     }
 
     private void onVBlankStart() {
@@ -381,6 +396,13 @@ public final class NdsMachine {
             }
             return (engine.read16(engineOffset & ~1) >> ((offset & 1) * 8)) & 0xFF;
         }
+        if (offset >= 0x400 && offset < 0x600) {
+            // 0x400..0x43F is the 3D geometry FIFO on the ARM9 and the sound channels on the ARM7
+            if (arm9) {
+                return 0;
+            }
+            return apu.read(offset, size);
+        }
         if (!mainEngine) {
             return readGeneric(offset, size);
         }
@@ -515,6 +537,16 @@ public final class NdsMachine {
             } else if (size == 2) {
                 engine.write16(engineOffset & ~1, value);
             }
+            return;
+        }
+        if (offset >= 0x400 && offset < 0x600) {
+            if (arm9) {
+                if (offset < 0x440 && size == 4) {
+                    gpu3d.writeFifo(value);
+                }
+                return;
+            }
+            apu.write(offset, value, size);
             return;
         }
         if (!mainEngine) {

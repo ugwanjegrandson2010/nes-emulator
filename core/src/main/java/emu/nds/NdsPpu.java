@@ -29,6 +29,9 @@ public final class NdsPpu {
     public final Engine main = new Engine(true);
     public final Engine sub = new Engine(false);
 
+    /** The 3D renderer, attached by {@link NdsMachine}; it supplies the main engine's BG0 layer. */
+    public NdsGpu3d gpu3d;
+
     public int vcount;
 
     /** One 2D engine: its own register block, its own pixel buffer. */
@@ -130,7 +133,7 @@ public final class NdsPpu {
             return;
         }
         if (address >= 0x06600000 && address < 0x06620000) {
-            objVramSub[address - 0x06620000 + 0x20000] = (byte) value;
+            objVramSub[address - 0x06600000] = (byte) value;
         }
     }
 
@@ -153,8 +156,9 @@ public final class NdsPpu {
 
     private void renderEngine(Engine engine, byte[] bgVram, byte[] objVram, byte[] oam,
                               int paletteBase, int objPaletteBase) {
-        java.util.Arrays.fill(engine.pixels, 0);
         int dispcnt = engine.dispcnt();
+        int backdrop = rgb555(read16(palette, paletteBase));
+        java.util.Arrays.fill(engine.pixels, backdrop);
         if ((dispcnt & 0x0080) != 0) {
             return;
         }
@@ -182,6 +186,10 @@ public final class NdsPpu {
                 if (((dispcnt >> (8 + bg)) & 1) == 0) {
                     continue;
                 }
+                if (bg == 0 && engine.primary && gpu3d != null && gpu3d.hasContent()) {
+                    // on the main engine BG0 is the 3D layer, not a tile plane
+                    continue;
+                }
                 boolean affine = (mode == 1 && bg == 2) || (mode == 2 && bg >= 2);
                 if (affine) {
                     renderAffineBg(engine, bgVram, paletteBase, bg, priority);
@@ -191,8 +199,28 @@ public final class NdsPpu {
             }
         }
 
+        if (engine.primary && gpu3d != null && gpu3d.hasContent()
+                && (dispcnt & 0x0008) != 0) {
+            // BG0 of the main engine is the 3D layer; its priority comes from BG0CNT
+            render3d(engine, engine.bgcnt(0) & 3, priority);
+        }
+
         if ((dispcnt & 0x1000) != 0) {
             renderSprites(engine, objVram, oam, objPaletteBase, priority);
+        }
+    }
+
+    private void render3d(Engine engine, int bgPriority, int[] priority) {
+        int[] source = gpu3d.front;
+        for (int i = 0; i < engine.pixels.length; i++) {
+            int pixel = source[i];
+            if ((pixel >>> 24) == 0) {
+                continue;
+            }
+            if (bgPriority <= priority[i]) {
+                engine.pixels[i] = pixel;
+                priority[i] = bgPriority;
+            }
         }
     }
 
@@ -249,14 +277,14 @@ public final class NdsPpu {
                 int fx = (entry & 0x400) != 0 ? 7 - (sx & 7) : sx & 7;
                 int color;
                 if (color256) {
-                    int index = vram[charBase + tile * 64 + fy * 8 + fx] & 0xFF;
+                    int index = vramByte(vram, charBase + tile * 64 + fy * 8 + fx);
                     if (index == 0) {
                         continue;
                     }
                     color = paletteColor(paletteBase + index * 2);
                 } else {
                     int address = charBase + tile * 32 + fy * 4 + (fx >> 1);
-                    int pair = vram[address] & 0xFF;
+                    int pair = vramByte(vram, address);
                     int index = (fx & 1) != 0 ? (pair >> 4) : (pair & 0xF);
                     if (index == 0) {
                         continue;
@@ -342,7 +370,7 @@ public final class NdsPpu {
                     }
                     color = rgb555(value);
                 } else {
-                    int index = vram[y * WIDTH + x] & 0xFF;
+                    int index = vramByte(vram, y * WIDTH + x);
                     if (index == 0) {
                         continue;
                     }
@@ -445,6 +473,11 @@ public final class NdsPpu {
         g = (g << 3) | (g >> 2);
         b = (b << 3) | (b >> 2);
         return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
+    /** Reads VRAM with hardware-style wrapping, so a mis-set base register cannot crash a frame. */
+    private static int vramByte(byte[] vram, int address) {
+        return vram[address & (vram.length - 1)] & 0xFF;
     }
 
     private static int read16(byte[] data, int address) {

@@ -9,7 +9,7 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.Button;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
@@ -22,9 +22,10 @@ import emu.DreamcastHandoff;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.LinkedHashSet;
 import java.util.List;
 
-/** ROM library: pick a ROM with the system file picker, keep recent ones, launch the emulator. */
+/** ROM library: a motion-led home screen that opens games with the system file picker. */
 public final class MainActivity extends Activity {
 
     private static final int REQUEST_OPEN = 1001;
@@ -33,6 +34,8 @@ public final class MainActivity extends Activity {
     private RomLibrary library;
     private LinearLayout recentList;
     private TextView emptyHint;
+    private TextView countLabel;
+    private android.animation.ValueAnimator glowAnimator;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -41,127 +44,281 @@ public final class MainActivity extends Activity {
 
         int pad = Ui.dp(this, 20);
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackground(Ui.verticalGradient(Ui.BG_TOP, Ui.BG_BOTTOM));
-        root.setPadding(pad, pad, pad, pad);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(pad, pad, pad, Ui.dp(this, 28));
 
-        // ---- header -------------------------------------------------------
-        TextView title = Ui.text(this, "MilliEmu", 34, Ui.TEXT, true);
-        title.setGravity(Gravity.CENTER_HORIZONTAL);
-        title.setLetterSpacing(0.02f);
-        root.addView(title);
+        // ---- brand header --------------------------------------------------
+        LinearLayout brand = new LinearLayout(this);
+        brand.setOrientation(LinearLayout.HORIZONTAL);
+        brand.setGravity(Gravity.CENTER_VERTICAL);
 
-        TextView subtitle = Ui.text(this, "Retro emulator hub", 13, Ui.TEXT_DIM, false);
-        subtitle.setGravity(Gravity.CENTER_HORIZONTAL);
-        subtitle.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 14));
-        root.addView(subtitle);
+        TextView mark = Ui.text(this, "M", 24, 0xFFFFFFFF, true);
+        mark.setGravity(Gravity.CENTER);
+        mark.setBackground(Ui.roundedGradient(Ui.ACCENT, Ui.ACCENT_END, Ui.dp(this, 14)));
+        brand.addView(mark, new LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46)));
 
-        // ---- which systems this build runs --------------------------------
-        LinearLayout cores = new LinearLayout(this);
-        cores.setOrientation(LinearLayout.HORIZONTAL);
-        cores.setGravity(Gravity.CENTER_HORIZONTAL);
-        addCoreChip(cores, "NES", Ui.coreColor("nes"));
-        addCoreChip(cores, "GB / GBC", Ui.coreColor("game boy"));
-        addCoreChip(cores, "GBA", Ui.coreColor("advance"));
-        addCoreChip(cores, "NDS", Ui.coreColor("ds"));
-        addCoreChip(cores, "SNES", Ui.coreColor("super nintendo"));
-        addCoreChip(cores, "Virtual Boy", Ui.coreColor("virtual boy"));
-        addCoreChip(cores, "Pokémon Mini", Ui.coreColor("pokemon mini"));
-        addCoreChip(cores, "GameMaker", Ui.coreColor("gamemaker"));
-        addCoreChip(cores, "Dreamcast", Ui.coreColor("dreamcast"));
+        LinearLayout titles = new LinearLayout(this);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        TextView title = Ui.text(this, "MilliEmu", 26, Ui.TEXT, true);
+        title.setLetterSpacing(0.01f);
+        titles.addView(title);
+        TextView subtitle = Ui.text(this,
+                coreCount() + " systems · runs entirely on your phone", 12, Ui.TEXT_DIM, false);
+        titles.addView(subtitle);
+        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        titleParams.leftMargin = Ui.dp(this, 12);
+        brand.addView(titles, titleParams);
 
-        HorizontalScrollView coreScroll = new HorizontalScrollView(this);
-        coreScroll.setHorizontalScrollBarEnabled(false);
-        coreScroll.addView(cores, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(coreScroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        View dot = new View(this);
+        dot.setBackground(Ui.rounded(0xFF57E39B, Ui.dp(this, 4)));
+        brand.addView(dot, new LinearLayout.LayoutParams(Ui.dp(this, 8), Ui.dp(this, 8)));
+        content.addView(brand);
+        Ui.enter(brand, 0);
 
-        TextView externalHint = Ui.text(this,
-                "Dreamcast .gdi discs run in the built-in core; .chd, .cdi and zip images open in an "
-                        + "installed Flycast app.",
-                11, Ui.TEXT_FAINT, false);
-        externalHint.setGravity(Gravity.CENTER_HORIZONTAL);
-        externalHint.setPadding(0, Ui.dp(this, 4), 0, 0);
-        root.addView(externalHint);
+        content.addView(Ui.spacer(this, 22));
 
-        root.addView(Ui.spacer(this, 18));
+        // ---- hero card -----------------------------------------------------
+        LinearLayout hero = new LinearLayout(this);
+        hero.setOrientation(LinearLayout.VERTICAL);
+        hero.setPadding(Ui.dp(this, 22), Ui.dp(this, 20), Ui.dp(this, 22), Ui.dp(this, 20));
+        hero.setBackground(Ui.rippleGradient(0xFF6D3FE0, Ui.ACCENT_END, Ui.dp(this, 24), 0x33FFFFFF));
+        hero.setElevation(Ui.dp(this, 14));
+        hero.setClickable(true);
+        Ui.pressable(hero);
 
-        // ---- primary action ----------------------------------------------
-        Button open = new Button(this);
-        open.setText("Open ROM…");
-        open.setTextSize(17);
-        open.setTextColor(0xFFFFFFFF);
-        open.setAllCaps(false);
-        open.setBackground(Ui.roundedGradient(Ui.ACCENT, Ui.ACCENT_END, Ui.dp(this, 28)));
-        open.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
-        open.setOnClickListener(new View.OnClickListener() {
+        TextView eyebrow = Ui.text(this, "READY WHEN YOU ARE", 10, 0xCCFFFFFF, true);
+        eyebrow.setLetterSpacing(0.18f);
+        hero.addView(eyebrow);
+
+        TextView heroTitle = Ui.text(this, "Open a ROM", 30, 0xFFFFFFFF, true);
+        heroTitle.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 2));
+        hero.addView(heroTitle);
+
+        TextView heroSub = Ui.text(this,
+                "NES, SNES, Game Boy, GBA, DS, Master System, Game Gear, SG-1000, "
+                        + "Atari 2600, Virtual Boy and more.",
+                12, 0xE6FFFFFF, false);
+        heroSub.setLineSpacing(Ui.dp(this, 2), 1f);
+        hero.addView(heroSub);
+
+        TextView browse = Ui.text(this, "Browse files  →", 14, 0xFFFFFFFF, true);
+        browse.setGravity(Gravity.CENTER);
+        browse.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 10));
+        browse.setBackground(Ui.rounded(0x33FFFFFF, Ui.dp(this, 22)));
+        LinearLayout.LayoutParams browseParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        browseParams.topMargin = Ui.dp(this, 16);
+        hero.addView(browse, browseParams);
+
+        hero.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 pickFile(REQUEST_OPEN);
             }
         });
-        root.addView(open, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 54)));
+        content.addView(hero, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        Ui.enter(hero, 1);
 
-        Button bios = new Button(this);
-        bios.setText("Import DS ARM7 BIOS…");
-        bios.setAllCaps(false);
-        bios.setOnClickListener(v -> pickFile(REQUEST_DS_BIOS));
-        root.addView(bios);
+        content.addView(Ui.spacer(this, 18));
 
-        Button dreamcast = new Button(this);
-        dreamcast.setText("Open Dreamcast disc…");
-        dreamcast.setAllCaps(false);
+        // ---- secondary actions --------------------------------------------
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+
+        TextView bios = pill("Import DS BIOS");
+        bios.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                pickFile(REQUEST_DS_BIOS);
+            }
+        });
+        actions.addView(bios, weightedMargin(1f, Ui.dp(this, 6)));
+
+        TextView dreamcast = pill("Dreamcast disc");
         dreamcast.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 pickFile(REQUEST_OPEN);
             }
         });
-        root.addView(dreamcast);
+        actions.addView(dreamcast, weightedMargin(1f, 0));
+        content.addView(actions);
+        Ui.enter(actions, 2);
 
-        root.addView(Ui.spacer(this, 22));
+        content.addView(Ui.spacer(this, 24));
 
-        // ---- recent list --------------------------------------------------
-        TextView recentLabel = Ui.text(this, "RECENT", 12, Ui.TEXT_FAINT, true);
-        recentLabel.setLetterSpacing(0.14f);
-        recentLabel.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 10));
-        root.addView(recentLabel);
+        // ---- core chips ----------------------------------------------------
+        TextView label = Ui.text(this, "SYSTEMS", 10, Ui.TEXT_FAINT, true);
+        label.setLetterSpacing(0.2f);
+        label.setPadding(Ui.dp(this, 2), 0, 0, Ui.dp(this, 8));
+        content.addView(label);
 
-        emptyHint = Ui.text(this, "No ROMs yet — open a .nes, .gb, .gbc, .gba, .nds, .ds, .sfc, .smc, "
-                + ".vb, .vboy, .min or .gdi image, or a GameMaker data.win file, to start.\n\n"
-                + "Dreamcast .chd, .cdi, .zip and .7z images open in Flycast.\n\n"
-                + "Everything runs locally: no network, no accounts, no ads.", 14, Ui.TEXT_DIM, false);
-        emptyHint.setPadding(Ui.dp(this, 4), 0, Ui.dp(this, 4), 0);
+        LinearLayout chips = new LinearLayout(this);
+        chips.setOrientation(LinearLayout.HORIZONTAL);
+        chips.setGravity(Gravity.CENTER_VERTICAL);
+        addCoreChips(chips);
+
+        HorizontalScrollView chipScroll = new HorizontalScrollView(this);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        chipScroll.setClipToPadding(false);
+        chipScroll.addView(chips, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        content.addView(chipScroll);
+
+        content.addView(Ui.spacer(this, 26));
+
+        // ---- recent --------------------------------------------------------
+        LinearLayout recentHeader = new LinearLayout(this);
+        recentHeader.setOrientation(LinearLayout.HORIZONTAL);
+        recentHeader.setGravity(Gravity.CENTER_VERTICAL);
+        TextView recentLabel = Ui.text(this, "RECENT", 10, Ui.TEXT_FAINT, true);
+        recentLabel.setLetterSpacing(0.2f);
+        recentHeader.addView(recentLabel, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        countLabel = Ui.text(this, "", 10, Ui.TEXT_FAINT, false);
+        recentHeader.addView(countLabel);
+        content.addView(recentHeader, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        content.addView(Ui.spacer(this, 10));
+
+        emptyHint = Ui.text(this, "Nothing here yet.\n\nTap Open a ROM and pick a cartridge or "
+                + "disc image. Everything stays on this device — no network, no accounts, no ads.",
+                13, Ui.TEXT_DIM, false);
         emptyHint.setLineSpacing(Ui.dp(this, 4), 1f);
-        root.addView(emptyHint);
+        emptyHint.setPadding(Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 18), Ui.dp(this, 18));
+        emptyHint.setBackground(Ui.roundedOutline(Ui.CARD, Ui.dp(this, 18), 0x336F6390,
+                Ui.dp(this, 1)));
+        content.addView(emptyHint);
 
         recentList = new LinearLayout(this);
         recentList.setOrientation(LinearLayout.VERTICAL);
+        content.addView(recentList);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
-        scroll.addView(recentList, new ViewGroup.LayoutParams(
+        scroll.setBackground(Ui.verticalGradient(Ui.BG_TOP, Ui.BG_BOTTOM));
+        scroll.addView(content, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        root.addView(scroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        FrameLayout root = new FrameLayout(this);
+        root.addView(scroll, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        // A slow breathing glow behind the header, so the screen never feels static.
+        View glow = new View(this);
+        android.graphics.drawable.GradientDrawable radial = new android.graphics.drawable.GradientDrawable();
+        radial.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        radial.setGradientType(android.graphics.drawable.GradientDrawable.RADIAL_GRADIENT);
+        radial.setColors(new int[]{0x559B6DFF, 0x00000000});
+        radial.setGradientRadius(Ui.dp(this, 150));
+        glow.setBackground(radial);
+        FrameLayout.LayoutParams glowParams = new FrameLayout.LayoutParams(
+                Ui.dp(this, 300), Ui.dp(this, 300));
+        glowParams.leftMargin = -Ui.dp(this, 70);
+        glowParams.topMargin = -Ui.dp(this, 110);
+        root.addView(glow, glowParams);
+        glow.setAlpha(0.35f);
+        breathe(glow);
 
         setContentView(root);
         refreshRecent();
     }
 
+    private void breathe(final View view) {
+        glowAnimator = android.animation.ValueAnimator.ofFloat(0.3f, 0.75f);
+        glowAnimator.setDuration(3000);
+        glowAnimator.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+        glowAnimator.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+        glowAnimator.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+        glowAnimator.addUpdateListener(new android.animation.ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(android.animation.ValueAnimator animation) {
+                view.setAlpha((Float) animation.getAnimatedValue());
+            }
+        });
+        glowAnimator.start();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (glowAnimator != null) {
+            glowAnimator.cancel();
+            glowAnimator = null;
+        }
+        super.onDestroy();
+    }
+
+    private LinearLayout.LayoutParams weightedMargin(float weight, int rightMargin) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, weight);
+        params.rightMargin = rightMargin;
+        return params;
+    }
+
+    private TextView pill(String label) {
+        TextView view = Ui.text(this, label, 12, Ui.TEXT, true);
+        view.setGravity(Gravity.CENTER);
+        view.setPadding(Ui.dp(this, 14), Ui.dp(this, 11), Ui.dp(this, 14), Ui.dp(this, 11));
+        view.setBackground(Ui.ripple(Ui.CARD, Ui.dp(this, 16), Ui.RIPPLE));
+        view.setClickable(true);
+        Ui.pressable(view);
+        return view;
+    }
+
     private void addCoreChip(LinearLayout parent, String label, int color) {
         TextView chip = Ui.text(this, label, 11, color, true);
         chip.setGravity(Gravity.CENTER);
-        chip.setPadding(Ui.dp(this, 10), Ui.dp(this, 5), Ui.dp(this, 10), Ui.dp(this, 5));
-        chip.setBackground(Ui.roundedOutline((color & 0x00FFFFFF) | 0x22000000, Ui.dp(this, 20),
-                (color & 0x00FFFFFF) | 0x88000000, Ui.dp(this, 1)));
+        chip.setPadding(Ui.dp(this, 11), Ui.dp(this, 6), Ui.dp(this, 11), Ui.dp(this, 6));
+        chip.setBackground(Ui.roundedOutline((color & 0x00FFFFFF) | 0x1A000000, Ui.dp(this, 20),
+                (color & 0x00FFFFFF) | 0x66000000, Ui.dp(this, 1)));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         params.rightMargin = Ui.dp(this, 6);
         parent.addView(chip, params);
+    }
+
+    private int coreCount() {
+        return uniqueCoreNames().size();
+    }
+
+    private LinkedHashSet<String> uniqueCoreNames() {
+        LinkedHashSet<String> names = new LinkedHashSet<String>();
+        for (String extension : CoreRegistry.supportedExtensions()) {
+            String name = CoreRegistry.coreNameFor(extension);
+            if (name != null) {
+                names.add(name);
+            }
+        }
+        return names;
+    }
+
+    private void addCoreChips(LinearLayout parent) {
+        for (String name : uniqueCoreNames()) {
+            addCoreChip(parent, shortName(name), Ui.coreColor(name));
+        }
+        addCoreChip(parent, "DREAMCAST", Ui.coreColor("dreamcast"));
+    }
+
+    private static String shortName(String name) {
+        if ("NES / Famicom".equals(name)) return "NES";
+        if ("Game Boy".equals(name)) return "GB";
+        if ("Game Boy Color".equals(name)) return "GBC";
+        if ("Game Boy Advance".equals(name)) return "GBA";
+        if ("Super Nintendo".equals(name)) return "SNES";
+        if ("Nintendo DS".equals(name)) return "NDS";
+        if ("Virtual Boy".equals(name)) return "VB";
+        if ("Pokémon Mini".equals(name)) return "POKÉMINI";
+        if ("GameMaker 1.x".equals(name)) return "GAMEMAKER";
+        if ("Dreamcast".equals(name)) return "DREAMCAST";
+        if ("Sega Master System".equals(name)) return "MASTER SYSTEM";
+        if ("Sega Game Gear".equals(name)) return "GAME GEAR";
+        if ("Sega SG-1000".equals(name)) return "SG-1000";
+        if ("Atari 2600".equals(name)) return "ATARI 2600";
+        return name.toUpperCase(java.util.Locale.US);
     }
 
     @Override
@@ -171,14 +328,8 @@ public final class MainActivity extends Activity {
     }
 
     private String supportedCoreList() {
-        String[] extensions = CoreRegistry.supportedExtensions();
-        java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<String>();
-        for (String extension : extensions) {
-            String name = CoreRegistry.coreNameFor(extension);
-            names.add(name == null ? extension.toUpperCase() : name);
-        }
         StringBuilder sb = new StringBuilder();
-        for (String name : names) {
+        for (String name : uniqueCoreNames()) {
             if (sb.length() > 0) {
                 sb.append(", ");
             }
@@ -203,7 +354,10 @@ public final class MainActivity extends Activity {
         recentList.removeAllViews();
         List<File> roms = library.recentRoms();
         emptyHint.setVisibility(roms.isEmpty() ? View.VISIBLE : View.GONE);
+        countLabel.setText(roms.isEmpty() ? "NONE YET"
+                : roms.size() + (roms.size() == 1 ? " GAME" : " GAMES"));
 
+        int order = 0;
         for (final File rom : roms) {
             String extension = RomLibrary.extensionOf(rom.getName());
             String coreName = CoreRegistry.coreNameFor(extension);
@@ -212,21 +366,23 @@ public final class MainActivity extends Activity {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(0, 0, Ui.dp(this, 12), 0);
-            row.setBackground(Ui.rounded(Ui.CARD, Ui.dp(this, 14)));
+            row.setPadding(0, 0, Ui.dp(this, 14), 0);
+            row.setBackground(Ui.ripple(Ui.CARD, Ui.dp(this, 16), Ui.RIPPLE));
+            row.setElevation(Ui.dp(this, 2));
+            row.setClickable(true);
+            Ui.pressable(row);
 
-            // colour strip on the left, tinted by the system
             View strip = new View(this);
-            strip.setBackground(Ui.roundedGradient(accent, (accent & 0x00FFFFFF) | 0xFF000000,
-                    Ui.dp(this, 14)));
+            strip.setBackground(Ui.roundedGradient(accent, (accent & 0x00FFFFFF) | 0x99000000,
+                    Ui.dp(this, 16)));
             LinearLayout.LayoutParams stripParams = new LinearLayout.LayoutParams(
-                    Ui.dp(this, 5), ViewGroup.LayoutParams.MATCH_PARENT);
-            stripParams.rightMargin = Ui.dp(this, 12);
+                    Ui.dp(this, 4), ViewGroup.LayoutParams.MATCH_PARENT);
+            stripParams.rightMargin = Ui.dp(this, 14);
             row.addView(strip, stripParams);
 
             LinearLayout column = new LinearLayout(this);
             column.setOrientation(LinearLayout.VERTICAL);
-            column.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 12));
+            column.setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 14));
 
             TextView name = Ui.text(this, rom.getName(), 15, Ui.TEXT, true);
             name.setSingleLine(true);
@@ -235,14 +391,16 @@ public final class MainActivity extends Activity {
 
             TextView core = Ui.text(this, coreName == null ? "Unknown system" : coreName,
                     12, accent, false);
-            core.setPadding(0, Ui.dp(this, 2), 0, 0);
+            core.setPadding(0, Ui.dp(this, 3), 0, 0);
             column.addView(core);
 
             row.addView(column, new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-            TextView play = Ui.text(this, "▶", 15, accent, true);
-            row.addView(play);
+            TextView play = Ui.text(this, "▶", 14, accent, true);
+            play.setGravity(Gravity.CENTER);
+            play.setBackground(Ui.rounded((accent & 0x00FFFFFF) | 0x22000000, Ui.dp(this, 18)));
+            row.addView(play, new LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 36)));
 
             final File romFile = rom;
             row.setOnClickListener(new View.OnClickListener() {
@@ -265,6 +423,7 @@ public final class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             params.bottomMargin = Ui.dp(this, 8);
             recentList.addView(row, params);
+            Ui.enter(row, order++);
         }
     }
 
@@ -299,8 +458,6 @@ public final class MainActivity extends Activity {
             return;
         }
         String displayName = RomLibrary.displayName(this, uri);
-        // A built-in core wins: .gdi runs in-process, while compressed Dreamcast images that no
-        // core can open are handed to an installed Flycast app.
         if (CoreRegistry.isSupported(displayName)) {
             try {
                 File rom = library.importRom(uri, displayName);
@@ -322,8 +479,6 @@ public final class MainActivity extends Activity {
             toast("This .cue image needs companion tracks. Open its folder in Flycast.");
             return;
         }
-        // An explicit component lets the content URI bypass Flycast's file-scheme VIEW filter.
-        // FLAG_GRANT_READ_URI_PERMISSION forwards the read access returned by the document picker.
         Intent intent = new Intent(Intent.ACTION_VIEW);
         intent.setComponent(new ComponentName(
                 DreamcastHandoff.PACKAGE_NAME, DreamcastHandoff.ACTIVITY_CLASS));
@@ -343,6 +498,7 @@ public final class MainActivity extends Activity {
         Intent intent = new Intent(this, EmulatorActivity.class);
         intent.putExtra(EmulatorActivity.EXTRA_ROM_PATH, rom.getAbsolutePath());
         startActivity(intent);
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
     }
 
     private void toast(String message) {

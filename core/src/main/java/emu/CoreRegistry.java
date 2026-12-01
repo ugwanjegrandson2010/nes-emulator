@@ -1,5 +1,6 @@
 package emu;
 
+import emu.a26.A26Core;
 import emu.dc.DcCore;
 import emu.gb.GbCore;
 import emu.gm.GmCore;
@@ -7,6 +8,8 @@ import emu.gba.GbaCore;
 import emu.nds.NdsCore;
 import emu.nes.NesCore;
 import emu.pm.PmCore;
+import emu.sg.SgCore;
+import emu.sms.SmsCore;
 import emu.snes.SnesCore;
 import emu.vb.VbCore;
 
@@ -113,6 +116,30 @@ public final class CoreRegistry {
             @Override
             public EmulatorCore create() {
                 return new DcCore();
+            }
+        });
+        register("sms", "Sega Master System", new Factory() {
+            @Override
+            public EmulatorCore create() {
+                return new SmsCore(false);
+            }
+        });
+        register("gg", "Sega Game Gear", new Factory() {
+            @Override
+            public EmulatorCore create() {
+                return new SmsCore(true);
+            }
+        });
+        register("a26", "Atari 2600", new Factory() {
+            @Override
+            public EmulatorCore create() {
+                return new A26Core();
+            }
+        });
+        register("sg", "Sega SG-1000", new Factory() {
+            @Override
+            public EmulatorCore create() {
+                return new SgCore();
             }
         });
     }

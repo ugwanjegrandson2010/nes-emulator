@@ -104,6 +104,24 @@ public final class TestRunner {
                 TestRunner.check(name, ok, detail);
             }
         });
+        SgTests.run(new SgTests.Reporter() {
+            @Override
+            public void check(String name, boolean ok, String detail) {
+                TestRunner.check(name, ok, detail);
+            }
+        });
+        A26Tests.run(new A26Tests.Reporter() {
+            @Override
+            public void check(String name, boolean ok, String detail) {
+                TestRunner.check(name, ok, detail);
+            }
+        });
+        SmsTests.run(new SmsTests.Reporter() {
+            @Override
+            public void check(String name, boolean ok, String detail) {
+                TestRunner.check(name, ok, detail);
+            }
+        });
         DcTests.run(new DcTests.Reporter() {
             @Override
             public void check(String name, boolean ok, String detail) {

@@ -47,6 +47,10 @@ public final class EmulatorView extends SurfaceView implements SurfaceHolder.Cal
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint aGlowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint bGlowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint padPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint padRingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Rect dest = new Rect();
     private final RectF upRect = new RectF();
     private final RectF downRect = new RectF();
@@ -80,6 +84,8 @@ public final class EmulatorView extends SurfaceView implements SurfaceHolder.Cal
         strokePaint.setColor(0x8AFFFFFF);
         strokePaint.setStyle(Paint.Style.STROKE);
         strokePaint.setStrokeWidth(context.getResources().getDisplayMetrics().density * 2f);
+        padRingPaint.setStyle(Paint.Style.STROKE);
+        padRingPaint.setStrokeWidth(context.getResources().getDisplayMetrics().density * 1.5f);
         textPaint.setColor(0xE6FFFFFF);
         textPaint.setTextAlign(Paint.Align.CENTER);
         textPaint.setFakeBoldText(true);
@@ -315,6 +321,12 @@ public final class EmulatorView extends SurfaceView implements SurfaceHolder.Cal
         buttonRadius = unit * 0.072f;
         aCenter.set(width - pad - buttonRadius, height - pad - buttonRadius * 3f);
         bCenter.set(width - pad - buttonRadius * 3f, height - pad - buttonRadius);
+        aGlowPaint.setShader(new android.graphics.RadialGradient(aCenter.x, aCenter.y,
+                buttonRadius * 1.6f, 0x55FF6FD8, 0x00FF6FD8,
+                android.graphics.Shader.TileMode.CLAMP));
+        bGlowPaint.setShader(new android.graphics.RadialGradient(bCenter.x, bCenter.y,
+                buttonRadius * 1.6f, 0x559B6DFF, 0x009B6DFF,
+                android.graphics.Shader.TileMode.CLAMP));
 
         float smallWidth = unit * 0.10f;
         float smallHeight = unit * 0.042f;
@@ -331,36 +343,53 @@ public final class EmulatorView extends SurfaceView implements SurfaceHolder.Cal
         float radius = buttonRadius * 0.35f;
         float labelSize = textPaint.getTextSize();
 
-        canvas.drawRoundRect(upRect, radius, radius, fillPaint);
-        canvas.drawRoundRect(downRect, radius, radius, fillPaint);
-        canvas.drawRoundRect(leftRect, radius, radius, fillPaint);
-        canvas.drawRoundRect(rightRect, radius, radius, fillPaint);
-        canvas.drawRoundRect(startRect, radius, radius, fillPaint);
-        canvas.drawRoundRect(selectRect, radius, radius, fillPaint);
+        drawPad(canvas, upRect, (buttonMask & BTN_UP) != 0, radius);
+        drawPad(canvas, downRect, (buttonMask & BTN_DOWN) != 0, radius);
+        drawPad(canvas, leftRect, (buttonMask & BTN_LEFT) != 0, radius);
+        drawPad(canvas, rightRect, (buttonMask & BTN_RIGHT) != 0, radius);
+        drawPad(canvas, startRect, (buttonMask & BTN_START) != 0, startRect.height() / 2f);
+        drawPad(canvas, selectRect, (buttonMask & BTN_SELECT) != 0, selectRect.height() / 2f);
+
+        canvas.drawCircle(aCenter.x, aCenter.y, buttonRadius * 1.6f, aGlowPaint);
+        canvas.drawCircle(bCenter.x, bCenter.y, buttonRadius * 1.6f, bGlowPaint);
+
+        fillPaint.setColor((buttonMask & BTN_A) != 0 ? 0x99E45CF0 : 0x3DE45CF0);
         canvas.drawCircle(aCenter.x, aCenter.y, buttonRadius, fillPaint);
+        fillPaint.setColor((buttonMask & BTN_B) != 0 ? 0x999B6DFF : 0x3D9B6DFF);
         canvas.drawCircle(bCenter.x, bCenter.y, buttonRadius, fillPaint);
 
+        strokePaint.setColor(0xB3FFFFFF);
         canvas.drawCircle(aCenter.x, aCenter.y, buttonRadius, strokePaint);
         canvas.drawCircle(bCenter.x, bCenter.y, buttonRadius, strokePaint);
 
+        textPaint.setColor(0xF2FFFFFF);
         textPaint.setTextSize(labelSize);
         canvas.drawText("A", aCenter.x, aCenter.y + labelSize / 3f, textPaint);
         canvas.drawText("B", bCenter.x, bCenter.y + labelSize / 3f, textPaint);
-        textPaint.setTextSize(labelSize * 0.7f);
-        canvas.drawText("START", startRect.centerX(), startRect.centerY() + labelSize * 0.25f, textPaint);
-        canvas.drawText("SELECT", selectRect.centerX(), selectRect.centerY() + labelSize * 0.25f, textPaint);
+        textPaint.setColor(0xCCFFFFFF);
+        textPaint.setTextSize(labelSize * 0.66f);
+        canvas.drawText("START", startRect.centerX(), startRect.centerY() + labelSize * 0.24f, textPaint);
+        canvas.drawText("SELECT", selectRect.centerX(), selectRect.centerY() + labelSize * 0.24f, textPaint);
 
-        textPaint.setTextSize(labelSize * 0.8f);
+        textPaint.setTextSize(labelSize * 0.78f);
         canvas.drawText("▲", upRect.centerX(), upRect.centerY() + labelSize * 0.3f, textPaint);
         canvas.drawText("▼", downRect.centerX(), downRect.centerY() + labelSize * 0.3f, textPaint);
         canvas.drawText("◀", leftRect.centerX(), leftRect.centerY() + labelSize * 0.3f, textPaint);
         canvas.drawText("▶", rightRect.centerX(), rightRect.centerY() + labelSize * 0.3f, textPaint);
     }
 
+    private void drawPad(Canvas canvas, RectF rect, boolean pressed, float radius) {
+        padPaint.setColor(pressed ? 0x8CFFFFFF : 0x2EFFFFFF);
+        canvas.drawRoundRect(rect, radius, radius, padPaint);
+        padRingPaint.setColor(pressed ? 0xE6FFFFFF : 0x59FFFFFF);
+        canvas.drawRoundRect(rect, radius, radius, padRingPaint);
+    }
+
     private void drawPausedOverlay(Canvas canvas) {
         fillPaint.setColor(0x88000000);
         canvas.drawRect(0, 0, canvas.getWidth(), canvas.getHeight(), fillPaint);
         fillPaint.setColor(0x59FFFFFF);
+        textPaint.setColor(0xF2FFFFFF);
         textPaint.setTextSize(canvas.getHeight() * 0.06f);
         canvas.drawText("PAUSED", canvas.getWidth() / 2f, canvas.getHeight() / 2f, textPaint);
     }

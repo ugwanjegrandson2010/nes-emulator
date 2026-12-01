@@ -64,27 +64,31 @@ public final class GmCore implements EmulatorCore {
 
     @Override
     public void reset() {
-        machine.restart();
+        if (machine != null) {
+            machine.restart();
+        }
     }
 
     @Override
     public void stepFrame() {
-        machine.stepFrame();
+        if (machine != null) {
+            machine.stepFrame();
+        }
     }
 
     @Override
     public int width() {
-        return machine.width();
+        return machine == null ? 320 : machine.width();
     }
 
     @Override
     public int height() {
-        return machine.height();
+        return machine == null ? 240 : machine.height();
     }
 
     @Override
     public int[] framebuffer() {
-        return machine.framebuffer();
+        return machine == null ? new int[0] : machine.framebuffer();
     }
 
     @Override
@@ -99,13 +103,16 @@ public final class GmCore implements EmulatorCore {
 
     @Override
     public void setButtons(int port, int mask) {
-        if (port == 0) {
+        if (port == 0 && machine != null) {
             machine.setKeys(mask);
         }
     }
 
     @Override
     public byte[] saveState() {
+        if (machine == null) {
+            return new byte[0];
+        }
         byte[] state = machine.saveState();
         byte[] result = new byte[state.length + MAGIC.length + 4];
         System.arraycopy(MAGIC, 0, result, 0, MAGIC.length);
@@ -126,6 +133,9 @@ public final class GmCore implements EmulatorCore {
             if (state[i] != MAGIC[i]) {
                 throw new IOException("not a GameMaker save state");
             }
+        }
+        if (machine == null) {
+            throw new IOException("no game loaded");
         }
         byte[] payload = new byte[state.length - 8];
         System.arraycopy(state, 8, payload, 0, payload.length);
