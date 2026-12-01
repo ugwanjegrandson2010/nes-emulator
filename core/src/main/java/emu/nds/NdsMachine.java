@@ -38,17 +38,17 @@ public final class NdsMachine {
     private int ie7;
     private int ime7;
     private int keyInput = 0x03FF;
-    private int ipcSync9;
-    private int ipcSync7;
-    private int fifoCnt9;
-    private int fifoCnt7;
-    private int fifoError9;
+    private int ipcSync9;        // last value the ARM9 wrote to IPCSYNC
+    private int ipcSync7;        // last value the ARM7 wrote to IPCSYNC
+    private int fifoCnt9;        // IPCFIFOCNT as the ARM9 sees it
+    private int fifoCnt7;        // IPCFIFOCNT as the ARM7 sees it
+    private int fifoError9;      // read-from-empty error latches (bit 14)
     private int fifoError7;
-    private int lastRecv9;
+    private int lastRecv9;       // last word the ARM9 read from its FIFO
     private int lastRecv7;
 
-    private final int[] fifoIn9 = new int[16];
-    private final int[] fifoIn7 = new int[16];
+    private final int[] fifoIn9 = new int[16];   // words queued for the ARM9
+    private final int[] fifoIn7 = new int[16];   // words queued for the ARM7
     private int fifoIn9Count;
     private int fifoIn7Count;
 
@@ -59,6 +59,7 @@ public final class NdsMachine {
 
     private final int[] dmaSource = new int[8];
 
+    // ARM9 math coprocessor state (DIV and SQRT), modelled as instant completion.
     private int divCnt;
     private long divNumer;
     private long divDenom;
@@ -124,6 +125,7 @@ public final class NdsMachine {
         gpu3d.reset();
         apu.reset();
 
+        // the BIOS leaves a copy of the cartridge header at the top of RAM for both cores
         for (int i = 0; i < NdsCartridge.HEADER_SIZE && i < cart.rom.length; i++) {
             mainRam[(0x027FFE00 - 0x02000000 + i) & 0x3FFFFF] = cart.rom[i];
             sharedWram[(0x037FFE00 - 0x03000000 + i) & 0x7FFF] = cart.rom[i];
@@ -153,6 +155,9 @@ public final class NdsMachine {
         }
     }
 
+    // ------------------------------------------------------------------ running
+
+    /** Runs one field and leaves the finished picture in {@link NdsPpu#framebuffer}. */
     public void stepFrame() {
         for (int line = 0; line < LINES; line++) {
             ppu.vcount = line;
@@ -170,6 +175,7 @@ public final class NdsMachine {
         }
         frameCount++;
 
+        // the sound hardware runs at its own 32.768 kHz clock, about 548 samples per field
         audioDebt += NdsApu.SAMPLE_RATE / 59.826;
         int samples = (int) audioDebt;
         audioDebt -= samples;
@@ -187,6 +193,7 @@ public final class NdsMachine {
         ppu.render();
     }
 
+    /** Writing bit 13 raises IPCSYNC IRQs on the other core, which must have armed bit 14. */
     private void raiseIpcSyncIrq(boolean fromArm9) {
         int remote = fromArm9 ? ipcSync7 : ipcSync9;
         if ((remote & 0x4000) != 0) {
@@ -224,20 +231,22 @@ public final class NdsMachine {
 
     public void setButtons(int mask) {
         int keys = 0x03FF;
-        if ((mask & 0x01) != 0) keys &= ~(1 << 0);
-        if ((mask & 0x02) != 0) keys &= ~(1 << 1);
-        if ((mask & 0x04) != 0) keys &= ~(1 << 2);
-        if ((mask & 0x08) != 0) keys &= ~(1 << 3);
-        if ((mask & 0x80) != 0) keys &= ~(1 << 4);
-        if ((mask & 0x40) != 0) keys &= ~(1 << 5);
-        if ((mask & 0x10) != 0) keys &= ~(1 << 6);
-        if ((mask & 0x20) != 0) keys &= ~(1 << 7);
+        if ((mask & 0x01) != 0) keys &= ~(1 << 0);  // A
+        if ((mask & 0x02) != 0) keys &= ~(1 << 1);  // B
+        if ((mask & 0x04) != 0) keys &= ~(1 << 2);  // Select
+        if ((mask & 0x08) != 0) keys &= ~(1 << 3);  // Start
+        if ((mask & 0x80) != 0) keys &= ~(1 << 4);  // Right
+        if ((mask & 0x40) != 0) keys &= ~(1 << 5);  // Left
+        if ((mask & 0x10) != 0) keys &= ~(1 << 6);  // Up
+        if ((mask & 0x20) != 0) keys &= ~(1 << 7);  // Down
         keyInput = keys;
     }
 
+    // ------------------------------------------------------------------ timers
+
     private void tickTimers(boolean arm9, int cycles) {
         int base = arm9 ? 0 : 4;
-        int scale = arm9 ? 2 : 1;
+        int scale = arm9 ? 2 : 1;  // the ARM9 clock is twice the timer clock
         for (int ch = 0; ch < 4; ch++) {
             int index = base + ch;
             int control = timerControl[index];
@@ -263,6 +272,8 @@ public final class NdsMachine {
             timerValue[index] = (int) value;
         }
     }
+
+    // ------------------------------------------------------------------ DMA
 
     private void startDma(int cpu, int timing) {
         int base = cpu * 4;
@@ -318,10 +329,13 @@ public final class NdsMachine {
         }
     }
 
+    // ------------------------------------------------------------------ IPC
+
     public int readIpcReceive(boolean arm9, int address) {
         int[] queue = arm9 ? fifoIn9 : fifoIn7;
         int count = arm9 ? fifoIn9Count : fifoIn7Count;
         if (count == 0) {
+            // Reading an empty queue returns the previously read word and latches the error bit.
             if (arm9) {
                 fifoError9 = 0x4000;
             } else {
@@ -335,6 +349,7 @@ public final class NdsMachine {
             fifoIn9Count--;
             lastRecv9 = value;
             if ((fifoCnt7 & 0x0200) != 0) {
+                // the sender's "receive not empty" IRQ (it is not empty for the ARM9 to fill)
                 iflags |= 1 << 18;
             }
         } else {
@@ -348,6 +363,10 @@ public final class NdsMachine {
     }
 
     public void writeIpcSend(boolean arm9, int value) {
+        if (System.getenv("NDS_IPC") != null) {
+            System.err.println("FIFO send " + (arm9 ? "9" : "7") + " = " + Integer.toHexString(value)
+                    + " enabled=" + ((arm9 ? fifoCnt9 : fifoCnt7) & 0x8000));
+        }
         boolean enabled = ((arm9 ? fifoCnt9 : fifoCnt7) & 0x8000) != 0;
         if (!enabled) {
             return;
@@ -371,6 +390,8 @@ public final class NdsMachine {
         }
     }
 
+    // ------------------------------------------------------------------ I/O registers
+
     public byte[] oam(boolean arm9) {
         return arm9 ? ppu.oamMain : ppu.oamSub;
     }
@@ -390,6 +411,7 @@ public final class NdsMachine {
             return (engine.read16(engineOffset & ~1) >> ((offset & 1) * 8)) & 0xFF;
         }
         if (offset >= 0x400 && offset < 0x600) {
+            // 0x400..0x43F is the 3D geometry FIFO on the ARM9 and the sound channels on the ARM7
             if (arm9) {
                 return 0;
             }
@@ -511,6 +533,7 @@ public final class NdsMachine {
     }
 
     private int readIpcSync(boolean arm9, int size, int offset) {
+        // bits 0-3 are the data the *other* core sent, 8-11 are ours
         int own = arm9 ? ipcSync9 : ipcSync7;
         int other = arm9 ? ipcSync7 : ipcSync9;
         int value = (own & 0x2F00) | ((other >> 8) & 0x000F) | (((other >> 14) & 1) << 14);
@@ -518,6 +541,7 @@ public final class NdsMachine {
     }
 
     private int readFifoControl(boolean arm9, int size, int offset) {
+        // bit 0: our send FIFO is empty, bit 8: the receive FIFO is empty
         int outgoing = arm9 ? fifoIn7Count : fifoIn9Count;
         int incoming = arm9 ? fifoIn9Count : fifoIn7Count;
         int value = (arm9 ? fifoCnt9 : fifoCnt7) & 0xE400;
@@ -599,6 +623,9 @@ public final class NdsMachine {
                 setIo16(0x004, (io16(0x004) & 0x0007) | (value & 0xFFF8));
                 return;
             case 0x180:
+                if (System.getenv("NDS_IPC") != null) {
+                    System.err.println("IPCSYNC " + (arm9 ? "9" : "7") + " <- " + Integer.toHexString(value));
+                }
                 if (arm9) {
                     ipcSync9 = value & 0xFFFF;
                 } else {
@@ -616,14 +643,14 @@ public final class NdsMachine {
                     fifoCnt7 = value & 0xFFFF;
                 }
                 setIo16(0x184, value & 0xFFFF);
-                if ((value & 0x0008) != 0) {
+                if ((value & 0x0008) != 0) {  // clear our send FIFO
                     if (arm9) {
                         fifoIn7Count = 0;
                     } else {
                         fifoIn9Count = 0;
                     }
                 }
-                if ((value & 0x4000) != 0) {
+                if ((value & 0x4000) != 0) {  // acknowledge the error flag
                     if (arm9) {
                         fifoError9 = 0;
                     } else {
@@ -663,6 +690,10 @@ public final class NdsMachine {
             case 0x249:
                 writeGeneric(offset, value, size);
                 if (offset >= 0x240 && offset <= 0x249 && offset != 0x247) {
+                    int idx = offset - 0x240;
+                    if (idx > 4) idx--; // skip 0x247 (no VRAMCNT_G? actually F=5,G=6,H=7? adjust)
+                    // Map offsets 0x240..0x249 excluding 0x247 to banks 0..8:
+                    // 240 A,241 B,242 C,243 D,244 E,245 F,246 G,248 H,249 I
                     int bank = offset <= 0x246 ? offset - 0x240 : offset - 0x241;
                     if (bank >= 0 && bank < ppu.vramcnt.length) {
                         ppu.vramcnt[bank] = (byte) (value & 0xFF);
@@ -749,6 +780,7 @@ public final class NdsMachine {
     }
 
     private static long isqrt(long value) {
+        // Bit-by-bit integer square root, safe for the full unsigned 64-bit range.
         long result = 0;
         long bit = 1L << 62;
         while (bit > value && bit != 0) {
@@ -848,6 +880,9 @@ public final class NdsMachine {
         }
     }
 
+    // ------------------------------------------------------------------ BIOS calls
+
+    /** Executes a BIOS software interrupt in place of the (absent) BIOS. */
     public void biosCall(NdsCpu cpu, int comment) {
         switch (comment) {
             case 0x00:
@@ -1026,6 +1061,8 @@ public final class NdsMachine {
     private void writeBus16(NdsCpu cpu, int address, int value) {
         (cpu == cpu9 ? bus9 : bus7).write16(address, value);
     }
+
+    // ------------------------------------------------------------------ save states
 
     public void saveState(DataOutputStream out) throws IOException {
         cpu9.saveState(out);
