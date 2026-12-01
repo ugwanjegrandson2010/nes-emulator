@@ -98,7 +98,7 @@ public final class NdsBus implements NdsCpu.Bus {
             return machine.ppu.palette[address & 0x7FF] & 0xFF;
         }
         if (address >= 0x06000000 && address < 0x07000000) {
-            return machine.ppu.readVram(address);
+            return machine.ppu.readVram(arm9, address);
         }
         if (address >= 0x07000000 && address < 0x07000800) {
             return machine.oam(arm9)[address & 0x7FF] & 0xFF;
@@ -211,7 +211,7 @@ public final class NdsBus implements NdsCpu.Bus {
             return;
         }
         if (address >= 0x06000000 && address < 0x07000000) {
-            machine.ppu.writeVram(address, value);
+            machine.ppu.writeVram(arm9, address, value);
             return;
         }
         if (address >= 0x07000000 && address < 0x07000800) {
