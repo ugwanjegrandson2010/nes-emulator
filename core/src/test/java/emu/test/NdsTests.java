@@ -1,1 +1,1 @@
-<NdsTests content>
+PLACEHOLDER
