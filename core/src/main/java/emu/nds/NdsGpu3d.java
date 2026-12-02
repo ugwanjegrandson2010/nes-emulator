@@ -31,6 +31,39 @@ public final class NdsGpu3d {
     private final int[] depth = new int[WIDTH * HEIGHT];
     private boolean hasContent;
 
+    // ------------------------------------------------------------------ texture state
+    private boolean textureEnabled;
+    private int textureBase = 0x06000000;
+    private int textureSize = 8;
+    private int textureFormat; // 0 = 8bpp indexed, 1 = 4bpp indexed
+    private int paletteBaseOffset;
+    private float currentTexU;
+    private float currentTexV;
+
+    // ------------------------------------------------------------------ lighting state
+    private float normalX = 0f, normalY = 0f, normalZ = 1f;
+    private float lightX = 0f, lightY = 0f, lightZ = 1f;
+    private int diffuseColor = 0x7FFF;
+    private int ambientColor = 0x7FFF;
+    private int lightColor = 0x7FFF;
+
+    // ------------------------------------------------------------------ fog state
+    private int fogColor = 0x7FFF;
+    private int fogDensity;
+
+    // ------------------------------------------------------------------ translucent queue
+    private static final class PendingTriangle {
+        final Vertex a, b, c;
+        final int order;
+        final float depth;
+        PendingTriangle(Vertex a, Vertex b, Vertex c, int order, float depth) {
+            this.a = a; this.b = b; this.c = c; this.order = order; this.depth = depth;
+        }
+    }
+    private final java.util.ArrayList<PendingTriangle> translucentQueue =
+            new java.util.ArrayList<PendingTriangle>();
+    private int triangleCounter;
+
     // ------------------------------------------------------------------ FIFO state
     private int pendingCommand;
     private int pendingParams;
@@ -76,6 +109,22 @@ public final class NdsGpu3d {
         viewport = 0xBFFF0000;
         vertexColor = 0x7FFF;
         polygonAttr = 0;
+        textureEnabled = false;
+        textureBase = 0x06000000;
+        textureSize = 8;
+        textureFormat = 0;
+        paletteBaseOffset = 0;
+        currentTexU = 0f;
+        currentTexV = 0f;
+        normalX = 0f; normalY = 0f; normalZ = 1f;
+        lightX = 0f; lightY = 0f; lightZ = 1f;
+        diffuseColor = 0x7FFF;
+        ambientColor = 0x7FFF;
+        lightColor = 0x7FFF;
+        fogColor = 0x7FFF;
+        fogDensity = 0;
+        translucentQueue.clear();
+        triangleCounter = 0;
         primitive = 0;
         inList = false;
         listCount = 0;
@@ -116,6 +165,8 @@ public final class NdsGpu3d {
             case 0x30: case 0x31: return 1;  // DIF_AMB, SPE_EMI
             case 0x32: case 0x33: return 1;  // LIGHT_VECTOR, LIGHT_COLOR
             case 0x34: return 32;  // SHININESS
+            case 0x35: return 1;   // FOG_COLOR
+            case 0x36: return 1;   // FOG_DENSITY
             case 0x40: return 1;   // BEGIN_VTXS
             case 0x41: return 0;   // END_VTXS
             case 0x50: return 1;   // SWAP_BUFFERS
@@ -243,6 +294,76 @@ public final class NdsGpu3d {
             }
             case 0x29:
                 polygonAttr = p[0];
+                break;
+            case 0x21: {
+                int value = p[0];
+                normalX = sign10(value & 0x3FF) / 512f;
+                normalY = sign10((value >>> 10) & 0x3FF) / 512f;
+                normalZ = sign10((value >>> 20) & 0x3FF) / 512f;
+                float length = (float) Math.sqrt(normalX * normalX + normalY * normalY + normalZ * normalZ);
+                if (length > 0.0001f) {
+                    normalX /= length; normalY /= length; normalZ /= length;
+                } else {
+                    normalX = 0f; normalY = 0f; normalZ = 1f;
+                }
+                break;
+            }
+            case 0x22: {
+                int value = p[0];
+                float u = (value & 0xFFFF) / 1024f;
+                float v = ((value >>> 16) & 0xFFFF) / 1024f;
+                // stored in a one-vertex stash via the current vertex state is not possible;
+                // instead keep them in the next vertex by saving in fields below.
+                currentTexU = u;
+                currentTexV = v;
+                break;
+            }
+            case 0x2A: {
+                int value = p[0];
+                textureEnabled = true;
+                textureBase = 0x06000000 + (value & 0x000FFFFF);
+                int sizeIndex = (value >>> 20) & 7;
+                textureSize = 8 << sizeIndex;
+                if (textureSize < 8) textureSize = 8;
+                if (textureSize > 1024) textureSize = 1024;
+                textureFormat = (value >>> 26) & 7;
+                if (textureFormat > 1) textureFormat = 0;
+                break;
+            }
+            case 0x2B:
+                paletteBaseOffset = (p[0] & 0x1FF) * 8;
+                break;
+            case 0x30: {
+                int value = p[0];
+                diffuseColor = value & 0x7FFF;
+                ambientColor = (value >>> 16) & 0x7FFF;
+                break;
+            }
+            case 0x31:
+                break;
+            case 0x32: {
+                int value = p[0];
+                lightX = sign10(value & 0x3FF) / 512f;
+                lightY = sign10((value >>> 10) & 0x3FF) / 512f;
+                lightZ = sign10((value >>> 20) & 0x3FF) / 512f;
+                float length = (float) Math.sqrt(lightX * lightX + lightY * lightY + lightZ * lightZ);
+                if (length > 0.0001f) {
+                    lightX /= length; lightY /= length; lightZ /= length;
+                } else {
+                    lightX = 0f; lightY = 0f; lightZ = 1f;
+                }
+                break;
+            }
+            case 0x33:
+                lightColor = p[0] & 0x7FFF;
+                break;
+            case 0x34:
+                break;
+            case 0x35:
+                fogColor = p[0] & 0x7FFF;
+                break;
+            case 0x36:
+                fogDensity = p[0] & 0xFF;
                 break;
             case 0x40:
                 beginVertices(p[0] & 3);
@@ -389,7 +510,12 @@ public final class NdsGpu3d {
         vertex.x = x;
         vertex.y = y;
         vertex.z = z;
-        vertex.color = color15ToArgb(vertexColor);
+        vertex.u = currentTexU;
+        vertex.v = currentTexV;
+        vertex.nx = normalX;
+        vertex.ny = normalY;
+        vertex.nz = normalZ;
+        vertex.color = litColor(vertexColor, normalX, normalY, normalZ);
         previous.x = x;
         previous.y = y;
         previous.z = z;
@@ -453,12 +579,32 @@ public final class NdsGpu3d {
         float y;
         float z;
         int color;
+        float u;
+        float v;
+        float nx;
+        float ny;
+        float nz;
+        boolean hasClip;
+        float cx;
+        float cy;
+        float cz;
+        float cw;
 
         void copy(Vertex other) {
             x = other.x;
             y = other.y;
             z = other.z;
             color = other.color;
+            u = other.u;
+            v = other.v;
+            nx = other.nx;
+            ny = other.ny;
+            nz = other.nz;
+            hasClip = other.hasClip;
+            cx = other.cx;
+            cy = other.cy;
+            cz = other.cz;
+            cw = other.cw;
         }
     }
 
@@ -477,20 +623,13 @@ public final class NdsGpu3d {
     private final float[] projected = new float[12];
 
     private boolean project(Vertex vertex, int base) {
-        float[] position = matrices[1];
-        float[] projection = matrices[0];
-        float x = vertex.x;
-        float y = vertex.y;
-        float z = vertex.z;
-        float cx = x * position[0] + y * position[4] + z * position[8] + position[12];
-        float cy = x * position[1] + y * position[5] + z * position[9] + position[13];
-        float cz = x * position[2] + y * position[6] + z * position[10] + position[14];
-        float cw = x * position[3] + y * position[7] + z * position[11] + position[15];
-
-        float px = cx * projection[0] + cy * projection[4] + cz * projection[8] + cw * projection[12];
-        float py = cx * projection[1] + cy * projection[5] + cz * projection[9] + cw * projection[13];
-        float pz = cx * projection[2] + cy * projection[6] + cz * projection[10] + cw * projection[14];
-        float pw = cx * projection[3] + cy * projection[7] + cz * projection[11] + cw * projection[15];
+        float px, py, pz, pw;
+        if (vertex.hasClip) {
+            px = vertex.cx; py = vertex.cy; pz = vertex.cz; pw = vertex.cw;
+        } else {
+            transform(vertex);
+            px = vertex.cx; py = vertex.cy; pz = vertex.cz; pw = vertex.cw;
+        }
         if (pw <= 0.0001f) {
             return false;
         }
@@ -518,6 +657,100 @@ public final class NdsGpu3d {
     }
 
     private void emitTriangle(Vertex a, Vertex b, Vertex c) {
+        if (!a.hasClip) transform(a);
+        if (!b.hasClip) transform(b);
+        if (!c.hasClip) transform(c);
+
+        java.util.ArrayList<Vertex> clipped = clipNear(a, b, c);
+        if (clipped.size() < 3) {
+            return;
+        }
+        int alphaBits = (polygonAttr >>> 16) & 0x1F;
+        int alpha = alphaBits == 0 ? 255 : alphaBits * 255 / 31;
+        boolean translucent = alpha < 255;
+        float depthKey = (a.cz / (Math.abs(a.cw) + 0.0001f)
+                + b.cz / (Math.abs(b.cw) + 0.0001f)
+                + c.cz / (Math.abs(c.cw) + 0.0001f)) / 3f;
+        for (int i = 1; i + 1 < clipped.size(); i++) {
+            Vertex t0 = clipped.get(0);
+            Vertex t1 = clipped.get(i);
+            Vertex t2 = clipped.get(i + 1);
+            if (translucent) {
+                translucentQueue.add(new PendingTriangle(t0, t1, t2, triangleCounter++, depthKey));
+            } else {
+                rasterizeTriangle(t0, t1, t2);
+            }
+        }
+    }
+
+    private void transform(Vertex vertex) {
+        float[] position = matrices[1];
+        float[] projection = matrices[0];
+        float x = vertex.x, y = vertex.y, z = vertex.z;
+        float cx = x * position[0] + y * position[4] + z * position[8] + position[12];
+        float cy = x * position[1] + y * position[5] + z * position[9] + position[13];
+        float cz = x * position[2] + y * position[6] + z * position[10] + position[14];
+        float cw = x * position[3] + y * position[7] + z * position[11] + position[15];
+        float px = cx * projection[0] + cy * projection[4] + cz * projection[8] + cw * projection[12];
+        float py = cx * projection[1] + cy * projection[5] + cz * projection[9] + cw * projection[13];
+        float pz = cx * projection[2] + cy * projection[6] + cz * projection[10] + cw * projection[14];
+        float pw = cx * projection[3] + cy * projection[7] + cz * projection[11] + cw * projection[15];
+        vertex.cx = px; vertex.cy = py; vertex.cz = pz; vertex.cw = pw;
+        vertex.hasClip = true;
+    }
+
+    private static final float CLIP_EPSILON = 0.0001f;
+
+    private java.util.ArrayList<Vertex> clipNear(Vertex a, Vertex b, Vertex c) {
+        java.util.ArrayList<Vertex> input = new java.util.ArrayList<Vertex>();
+        input.add(a); input.add(b); input.add(c);
+        java.util.ArrayList<Vertex> output = new java.util.ArrayList<Vertex>();
+        Vertex previous = input.get(input.size() - 1);
+        for (Vertex current : input) {
+            boolean previousInside = previous.cz + previous.cw >= 0f;
+            boolean currentInside = current.cz + current.cw >= 0f;
+            if (currentInside) {
+                if (!previousInside) {
+                    output.add(intersect(previous, current));
+                }
+                output.add(current);
+            } else if (previousInside) {
+                output.add(intersect(previous, current));
+            }
+            previous = current;
+        }
+        return output;
+    }
+
+    private Vertex intersect(Vertex a, Vertex b) {
+        float fa = a.cz + a.cw;
+        float fb = b.cz + b.cw;
+        float t = (0f - fa) / (fb - fa);
+        Vertex v = new Vertex();
+        v.hasClip = true;
+        v.cx = a.cx + (b.cx - a.cx) * t;
+        v.cy = a.cy + (b.cy - a.cy) * t;
+        v.cz = a.cz + (b.cz - a.cz) * t;
+        v.cw = a.cw + (b.cw - a.cw) * t;
+        v.x = a.x + (b.x - a.x) * t;
+        v.y = a.y + (b.y - a.y) * t;
+        v.z = a.z + (b.z - a.z) * t;
+        v.u = a.u + (b.u - a.u) * t;
+        v.v = a.v + (b.v - a.v) * t;
+        v.nx = a.nx + (b.nx - a.nx) * t;
+        v.ny = a.ny + (b.ny - a.ny) * t;
+        v.nz = a.nz + (b.nz - a.nz) * t;
+        int ar = (a.color >>> 16) & 0xFF, br = (b.color >>> 16) & 0xFF;
+        int ag = (a.color >>> 8) & 0xFF, bg = (b.color >>> 8) & 0xFF;
+        int ab = a.color & 0xFF, bb = b.color & 0xFF;
+        int r = (int) (ar + (br - ar) * t);
+        int g = (int) (ag + (bg - ag) * t);
+        int bcol = (int) (ab + (bb - ab) * t);
+        v.color = 0xFF000000 | (r << 16) | (g << 8) | bcol;
+        return v;
+    }
+
+    private void rasterizeTriangle(Vertex a, Vertex b, Vertex c) {
         if (!project(a, 0) || !project(b, 3) || !project(c, 6)) {
             return;
         }
@@ -572,6 +805,7 @@ public final class NdsGpu3d {
                 if (l0 < 0f || l1 < 0f || l2 < 0f) {
                     continue;
                 }
+
                 int index = py * WIDTH + px;
                 float z = l0 * az + l1 * bz + l2 * cz;
                 int depthValue = (int) z;
@@ -581,6 +815,34 @@ public final class NdsGpu3d {
                 int red = (int) (l0 * ar + l1 * br + l2 * cr);
                 int green = (int) (l0 * ag + l1 * bg + l2 * cg);
                 int blue = (int) (l0 * ab + l1 * bb + l2 * cb);
+
+                float tu = l0 * a.u + l1 * b.u + l2 * c.u;
+                float tv = l0 * a.v + l1 * b.v + l2 * c.v;
+                int texColor = sampleTexture(tu, tv);
+                if (texColor == 0) {
+                    continue; // transparent texel
+                }
+                if (texColor != 0 && texColor != -1) {
+                    int tr = (texColor >>> 16) & 0xFF;
+                    int tg = (texColor >>> 8) & 0xFF;
+                    int tb = texColor & 0xFF;
+                    red = red * tr / 255;
+                    green = green * tg / 255;
+                    blue = blue * tb / 255;
+                }
+
+                if (fogDensity > 0) {
+                    float t = (depthValue / (float) DEPTH_MAX) * (fogDensity / 255f);
+                    if (t < 0f) t = 0f;
+                    if (t > 1f) t = 1f;
+                    int fr = (fogColor15ToArgb() >>> 16) & 0xFF;
+                    int fg = (fogColor15ToArgb() >>> 8) & 0xFF;
+                    int fb = fogColor15ToArgb() & 0xFF;
+                    red = (int) (red * (1f - t) + fr * t);
+                    green = (int) (green * (1f - t) + fg * t);
+                    blue = (int) (blue * (1f - t) + fb * t);
+                }
+
                 int color = 0xFF000000 | (red << 16) | (green << 8) | blue;
                 int old = back[index];
                 if (translucent && (old >>> 24) != 0) {
@@ -596,8 +858,103 @@ public final class NdsGpu3d {
         }
     }
 
-    /** SWAP_BUFFERS: the finished picture becomes visible and the back buffer starts empty. */
+    private int sampleTexture(float u, float v) {
+        if (!textureEnabled) {
+            return -1;
+        }
+        if (u < 0f) u = 0f;
+        if (u > 1f) u = 1f;
+        if (v < 0f) v = 0f;
+        if (v > 1f) v = 1f;
+        int x = (int) (u * textureSize);
+        int y = (int) (v * textureSize);
+        if (x >= textureSize) x = textureSize - 1;
+        if (y >= textureSize) y = textureSize - 1;
+        int address;
+        int texel;
+        if (textureFormat == 1) {
+            address = textureBase + (y * (textureSize / 2)) + (x / 2);
+            int byteValue = machine.ppu.readVram(true, address) & 0xFF;
+            texel = (x & 1) == 0 ? (byteValue & 0x0F) : ((byteValue >>> 4) & 0x0F);
+        } else {
+            address = textureBase + (y * textureSize) + x;
+            texel = machine.ppu.readVram(true, address) & 0xFF;
+        }
+        if (texel == 0) {
+            return 0; // transparent
+        }
+        return paletteColor(paletteBaseOffset + (texel & 0xFF) * 2);
+    }
+
+    private int paletteColor(int address) {
+        // reuse NdsPpu palette through the machine? The 3D engine has its own palette window.
+        // Use the shared PPU palette for simplicity and determinism.
+        int lo = machine.ppu.palette[address % machine.ppu.palette.length] & 0xFF;
+        int hi = machine.ppu.palette[(address + 1) % machine.ppu.palette.length] & 0xFF;
+        int value = lo | (hi << 8);
+        int r = value & 0x1F;
+        int g = (value >>> 5) & 0x1F;
+        int b = (value >>> 10) & 0x1F;
+        r = (r << 3) | (r >>> 2);
+        g = (g << 3) | (g >>> 2);
+        b = (b << 3) | (b >>> 2);
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
+    private int litColor(int color15, float nx, float ny, float nz) {
+        float dot = nx * lightX + ny * lightY + nz * lightZ;
+        if (dot < 0f) dot = 0f;
+        if (dot > 1f) dot = 1f;
+        float ambR = ((ambientColor & 0x1F) / 31f);
+        float ambG = (((ambientColor >>> 5) & 0x1F) / 31f);
+        float ambB = (((ambientColor >>> 10) & 0x1F) / 31f);
+        float diffR = ((diffuseColor & 0x1F) / 31f);
+        float diffG = (((diffuseColor >>> 5) & 0x1F) / 31f);
+        float diffB = (((diffuseColor >>> 10) & 0x1F) / 31f);
+        float lightR = ((lightColor & 0x1F) / 31f);
+        float lightG = (((lightColor >>> 5) & 0x1F) / 31f);
+        float lightB = (((lightColor >>> 10) & 0x1F) / 31f);
+        float factorR = ambR + diffR * dot * lightR;
+        float factorG = ambG + diffG * dot * lightG;
+        float factorB = ambB + diffB * dot * lightB;
+        if (factorR < 0f) factorR = 0f; if (factorR > 1f) factorR = 1f;
+        if (factorG < 0f) factorG = 0f; if (factorG > 1f) factorG = 1f;
+        if (factorB < 0f) factorB = 0f; if (factorB > 1f) factorB = 1f;
+
+        int baseR = color15ToArgb(color15) >>> 16 & 0xFF;
+        int baseG = (color15ToArgb(color15) >>> 8) & 0xFF;
+        int baseB = color15ToArgb(color15) & 0xFF;
+        int r = (int) (baseR * factorR);
+        int g = (int) (baseG * factorG);
+        int b = (int) (baseB * factorB);
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
+    private int fogColor15ToArgb() {
+        int red = fogColor & 0x1F;
+        int green = (fogColor >>> 5) & 0x1F;
+        int blue = (fogColor >>> 10) & 0x1F;
+        red = (red << 3) | (red >>> 2);
+        green = (green << 3) | (green >>> 2);
+        blue = (blue << 3) | (blue >>> 2);
+        return 0xFF000000 | (red << 16) | (green << 8) | blue;
+    }
+
+    /** SWAP_BUFFERS: flush translucent polygons back-to-front, then publish. */
     private void swapBuffers() {
+        java.util.ArrayList<PendingTriangle> sorted = new java.util.ArrayList<PendingTriangle>(translucentQueue);
+        sorted.sort(new java.util.Comparator<PendingTriangle>() {
+            public int compare(PendingTriangle left, PendingTriangle right) {
+                if (right.depth != left.depth) {
+                    return Float.compare(right.depth, left.depth); // far to near
+                }
+                return Integer.compare(left.order, right.order);
+            }
+        });
+        for (PendingTriangle triangle : sorted) {
+            rasterizeTriangle(triangle.a, triangle.b, triangle.c);
+        }
+        translucentQueue.clear();
         System.arraycopy(back, 0, front, 0, front.length);
         java.util.Arrays.fill(back, 0);
         java.util.Arrays.fill(depth, Integer.MAX_VALUE);

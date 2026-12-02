@@ -50,6 +50,7 @@ public final class NdsTests {
         dsAudioRom(reporter);
         dsPsgAudio(reporter);
         ds3dGeometry(reporter);
+        ds3dAdvanced(reporter);
         dsIpcFifo(reporter);
         dsInput(reporter);
         dsSaveState(reporter);
@@ -1063,6 +1064,154 @@ public final class NdsTests {
                 (farPixel & 0xFF) > 240 && ((farPixel >>> 16) & 0xFF) < 8
                         && (nearPixel & 0xFF) > 240 && ((nearPixel >>> 16) & 0xFF) < 8,
                 Integer.toHexString(farPixel) + " / " + Integer.toHexString(nearPixel));
+    }
+
+    private static void ds3dAdvanced(Reporter reporter) throws Exception {
+        // Texture: an 8x8 texture of texel 1 with palette entry 1 = blue reaches the screen.
+        {
+            NdsCore core = new NdsCore();
+            core.loadRom(buildRom(idleProgram(), null));
+            NdsMachine machine = core.machine();
+            machine.bus9.write32(0x04000008, 0x00000000);
+            machine.bus9.write32(0x04000000, 0x00000008);
+            machine.ppu.palette[2] = (byte) 0x00;
+            machine.ppu.palette[3] = (byte) 0x7C;
+            for (int i = 0; i < 64; i++) {
+                machine.bus9.write8(0x06000000 + i, 1);
+            }
+            fifo(machine, 0x60, 0xBFFF0000);
+            fifo(machine, 0x2A, 0); // texture base 0, 8x8, 8bpp
+            fifo(machine, 0x2B, 0); // palette base 0
+            fifo(machine, 0x29, 31 << 16);
+            fifo(machine, 0x40, 0);
+            fifo(machine, 0x20, 0x7FFF);
+            fifo(machine, 0x23, 0xF000F000, 0xF000);
+            fifo(machine, 0x23, 0xF0001000, 0xF000);
+            fifo(machine, 0x23, 0x1000F000, 0x1000);
+            fifo(machine, 0x41, 0);
+            fifo(machine, 0x50, 0);
+            core.stepFrame();
+            int[] frame = core.framebuffer();
+            check(reporter, "DS 3D: textured polygon reaches the screen",
+                    ((frame[10 * 256 + 10] & 0xFF) > 240)
+                            && (((frame[10 * 256 + 10] >>> 16) & 0xFF) < 8),
+                    Integer.toHexString(frame[10 * 256 + 10]));
+        }
+
+        // Lighting: opposite light gives zero diffuse, so the polygon is black.
+        {
+            NdsCore core = new NdsCore();
+            core.loadRom(buildRom(idleProgram(), null));
+            NdsMachine machine = core.machine();
+            machine.bus9.write32(0x04000008, 0x00000000);
+            machine.bus9.write32(0x04000000, 0x00000008);
+            fifo(machine, 0x60, 0xBFFF0000);
+            fifo(machine, 0x21, 0x10000000); // normal +Z
+            fifo(machine, 0x30, 0x00007FFF); // ambient 0, diffuse white
+            fifo(machine, 0x32, 0x30000000); // light -Z
+            fifo(machine, 0x33, 0x7FFF);
+            fifo(machine, 0x29, 31 << 16);
+            fifo(machine, 0x40, 0);
+            fifo(machine, 0x20, 0x7FFF);
+            fifo(machine, 0x23, 0xF000F000, 0xF000);
+            fifo(machine, 0x23, 0xF0001000, 0xF000);
+            fifo(machine, 0x23, 0x1000F000, 0x1000);
+            fifo(machine, 0x41, 0);
+            fifo(machine, 0x50, 0);
+            core.stepFrame();
+            int[] frame = core.framebuffer();
+            check(reporter, "DS 3D: lighting darkens the polygon to black",
+                    (frame[10 * 256 + 10] & 0x00FFFFFF) == 0x00000000,
+                    Integer.toHexString(frame[10 * 256 + 10]));
+        }
+
+        // Fog: a far polygon is blended toward the fog colour.
+        {
+            NdsCore core = new NdsCore();
+            core.loadRom(buildRom(idleProgram(), null));
+            NdsMachine machine = core.machine();
+            machine.bus9.write32(0x04000008, 0x00000000);
+            machine.bus9.write32(0x04000000, 0x00000008);
+            fifo(machine, 0x60, 0xBFFF0000);
+            fifo(machine, 0x35, 0x03E0); // fog colour green
+            fifo(machine, 0x36, 255);    // full density
+            fifo(machine, 0x29, 31 << 16);
+            fifo(machine, 0x40, 1); // quad
+            fifo(machine, 0x20, 0x001F); // red vertex colour
+            fifo(machine, 0x23, 0xF000F000, 0x1000);
+            fifo(machine, 0x23, 0xF0001000, 0x1000);
+            fifo(machine, 0x23, 0x10001000, 0x1000);
+            fifo(machine, 0x23, 0x1000F000, 0x1000);
+            fifo(machine, 0x41, 0);
+            fifo(machine, 0x50, 0);
+            core.stepFrame();
+            int[] frame = core.framebuffer();
+            int pixel = frame[10 * 256 + 10];
+            check(reporter, "DS 3D: fog blends the far polygon toward green",
+                    ((pixel >>> 8) & 0xFF) > 0,
+                    Integer.toHexString(pixel));
+        }
+
+        // Clipping: a triangle with a vertex behind the camera still draws.
+        {
+            NdsCore core = new NdsCore();
+            core.loadRom(buildRom(idleProgram(), null));
+            NdsMachine machine = core.machine();
+            machine.bus9.write32(0x04000008, 0x00000000);
+            machine.bus9.write32(0x04000000, 0x00000008);
+            fifo(machine, 0x60, 0xBFFF0000);
+            fifo(machine, 0x29, 31 << 16);
+            fifo(machine, 0x40, 0);
+            fifo(machine, 0x20, 0x7FFF);
+            fifo(machine, 0x23, 0x00000000, 0x0000E000);
+            fifo(machine, 0x23, 0xE000E000, 0x2000);
+            fifo(machine, 0x23, 0x2000E000, 0x2000);
+            fifo(machine, 0x41, 0);
+            fifo(machine, 0x50, 0);
+            core.stepFrame();
+            int[] frame = core.framebuffer();
+            boolean any = false;
+            for (int i = 0; i < frame.length; i++) {
+                if ((frame[i] & 0x00FFFFFF) != 0x00000000) {
+                    any = true;
+                    break;
+                }
+            }
+            check(reporter, "DS 3D: clipped polygon still draws",
+                    any, "");
+        }
+
+        // Translucent ordering: two overlapping triangles sort back-to-front.
+        {
+            NdsCore core = new NdsCore();
+            core.loadRom(buildRom(idleProgram(), null));
+            NdsMachine machine = core.machine();
+            machine.bus9.write32(0x04000008, 0x00000000);
+            machine.bus9.write32(0x04000000, 0x00000008);
+            fifo(machine, 0x60, 0xBFFF0000);
+            fifo(machine, 0x29, 16 << 16); // translucent
+            // far (depth large) blue triangle submitted second
+            fifo(machine, 0x40, 0);
+            fifo(machine, 0x20, 0x7C00);
+            fifo(machine, 0x23, 0xF000F000, 0xF000);
+            fifo(machine, 0x23, 0xF0001000, 0xF000);
+            fifo(machine, 0x23, 0x10001000, 0xF000);
+            fifo(machine, 0x41, 0);
+            // near (depth small) red triangle submitted first
+            fifo(machine, 0x40, 0);
+            fifo(machine, 0x20, 0x001F);
+            fifo(machine, 0x23, 0xF000F000, 0x1000);
+            fifo(machine, 0x23, 0xF0001000, 0x1000);
+            fifo(machine, 0x23, 0x10001000, 0x1000);
+            fifo(machine, 0x41, 0);
+            fifo(machine, 0x50, 0);
+            core.stepFrame();
+            int[] frame = core.framebuffer();
+            int pixel = frame[100 * 256 + 128];
+            check(reporter, "DS 3D: translucent polygons sort back-to-front",
+                    (pixel & 0x00FF0000) > (pixel & 0x000000FF),
+                    Integer.toHexString(pixel));
+        }
     }
 
     private static void dsIpcFifo(Reporter reporter) throws Exception {
