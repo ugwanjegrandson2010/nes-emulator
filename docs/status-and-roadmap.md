@@ -2,10 +2,10 @@
 
 ## Verification status (this pass)
 
-- Inspected commit `dca3d2769c9c0cd3982c7c470b116284a578b00a` on `main`.
-- Gradle release build succeeded: `app/build/outputs/apk/release/app-release.apk` (301,240 bytes, SHA-256 `07e937ec3c3d40149da26fb58259eba1694ae250b541569ff43db4040a501822`).
+- Verified the DS 3D texture-format pass on `main`.
 - Java 8 compile succeeded for core sources and tests.
-- Full JVM suite passed: **267 passed, 0 failed** (includes 5 new v1.8 DS 3D tests).
+- Full JVM suite passed: **272 passed, 0 failed** (includes 10 v1.8 DS 3D tests).
+- Gradle debug and release builds succeeded.
 
 ## Current state
 
@@ -20,7 +20,7 @@ Thirteen built-in cores plus one external Dreamcast handoff:
 ### 3D / rendering
 
 - DS has a partial geometry engine: command FIFO, matrix stacks, vertices, triangle/quad lists and strips, colours, viewport, depth-tested rasteriser, buffer swap, and BG0 compositing.
-- DS 3D now supports textured polygons, basic lighting, fog, near-plane clipping, and deterministic translucent sorting (v1.8).
+- DS 3D now offers full GBATEK texture-format decoding (4/16/256-colour palettes, A3I5, A5I3, 4x4 compressed and direct colour), non-square sizes, repeat/clamp, flip, colour-zero transparency, basic lighting, fog, near-plane clipping, and deterministic translucent sorting (v1.8).
 - No hardware-accelerated or GPU rendering; all output is software framebuffer rendering.
 
 ### UI / UX
@@ -37,20 +37,20 @@ Thirteen built-in cores plus one external Dreamcast handoff:
 
 ## Main gaps against the mission
 
-1. DS 3D is incomplete (textures, lighting, fog, clipping, sorting).
+1. DS 3D still lacks toon/highlight shading, edge marking, anti-aliasing and clear-colour/depth strips.
 2. Several cores are experimental or silent: GBA/SNES/Dreamcast audio, DS capture/microphone, save-state coverage gaps.
 3. No hardware-accelerated rendering or advanced UI framework; UI is native Android views.
 4. No automated CI, on-device verification, or commercial-ROM compatibility matrix.
 5. Single save slot and limited settings/debug tooling.
 
-## Next shippable milestone (v1.8)
+## Shipped milestone (v1.8)
 
 Goal: complete DS 3D rendering and end-to-end DS audio validation while preserving all existing tests.
 
 Acceptance criteria:
 
-- DS 3D supports textured polygons, basic lighting, fog, clipping, and deterministic translucent draw order.
-- New deterministic tests cover texture sampling, lighting, fog, clipping, and sort order.
+- DS 3D supports every GBATEK texture format, non-square/repeat/flip sampling, basic lighting, fog, clipping, and deterministic translucent draw order.
+- New deterministic tests cover texture format decoding, non-square/repeat/flip sampling, lighting, fog, clipping, and sort order.
 - Existing SPU tests (`dsAudio`, `dsPsgAudio`, `dsAudioRom`) remain green.
 - Full JVM suite remains 0 failures.
 - Gradle debug and release builds succeed.

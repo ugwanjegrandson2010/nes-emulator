@@ -8,11 +8,13 @@ package emu.nds;
  * <p>Modelled: matrix mode/push/pop/store/restore/load/multiply/scale/translate, vertices (16 and
  * 10 bit, XY/XZ/YZ planes and differences), vertex colours, polygon attributes (alpha, front/back
  * surface flags), triangle/quad lists and strips, the viewport, gamma-free 15-bit colour output,
- * W-less Z depth testing and buffer swapping.
+ * W-less Z depth testing, near-plane clipping, textured polygons (all eight GBATEK formats,
+ * non-square sizes, repeat/clamp, flip and colour-zero transparency), basic lighting, fog and
+ * deterministic translucent sorting.
  *
- * <p>Not modelled: texture mapping, lighting, toon/highlight shading, fog, edge marking, the
- * clipping volume (a polygon with a vertex behind the camera is dropped instead of clipped), and
- * translucent sorting. Those limits are documented in the README.
+ * <p>Not modelled: texture-coordinate transform modes, toon/highlight shading, edge marking,
+ * anti-aliasing, clear-colour/clear-depth strips, and exact texture-alpha composition against the
+ * 2D layers. Those limits are documented in the README.
  */
 public final class NdsGpu3d {
 
@@ -34,8 +36,14 @@ public final class NdsGpu3d {
     // ------------------------------------------------------------------ texture state
     private boolean textureEnabled;
     private int textureBase = 0x06000000;
-    private int textureSize = 8;
-    private int textureFormat; // 0 = 8bpp indexed, 1 = 4bpp indexed
+    private int textureWidth = 8;
+    private int textureHeight = 8;
+    private int textureFormat; // GBATEK formats 0..7; 0 means no texture
+    private boolean textureRepeatS;
+    private boolean textureRepeatT;
+    private boolean textureFlipS;
+    private boolean textureFlipT;
+    private boolean textureColor0Transparent;
     private int paletteBaseOffset;
     private float currentTexU;
     private float currentTexV;
@@ -111,8 +119,14 @@ public final class NdsGpu3d {
         polygonAttr = 0;
         textureEnabled = false;
         textureBase = 0x06000000;
-        textureSize = 8;
+        textureWidth = 8;
+        textureHeight = 8;
         textureFormat = 0;
+        textureRepeatS = false;
+        textureRepeatT = false;
+        textureFlipS = false;
+        textureFlipT = false;
+        textureColor0Transparent = false;
         paletteBaseOffset = 0;
         currentTexU = 0f;
         currentTexV = 0f;
@@ -310,24 +324,23 @@ public final class NdsGpu3d {
             }
             case 0x22: {
                 int value = p[0];
-                float u = (value & 0xFFFF) / 1024f;
-                float v = ((value >>> 16) & 0xFFFF) / 1024f;
-                // stored in a one-vertex stash via the current vertex state is not possible;
-                // instead keep them in the next vertex by saving in fields below.
-                currentTexU = u;
-                currentTexV = v;
+                // 1 sign + 11 integer + 4 fraction bits; 16 units per texel.
+                currentTexU = (short) (value & 0xFFFF) / 16f;
+                currentTexV = (short) ((value >>> 16) & 0xFFFF) / 16f;
                 break;
             }
             case 0x2A: {
                 int value = p[0];
-                textureEnabled = true;
-                textureBase = 0x06000000 + (value & 0x000FFFFF);
-                int sizeIndex = (value >>> 20) & 7;
-                textureSize = 8 << sizeIndex;
-                if (textureSize < 8) textureSize = 8;
-                if (textureSize > 1024) textureSize = 1024;
                 textureFormat = (value >>> 26) & 7;
-                if (textureFormat > 1) textureFormat = 0;
+                textureEnabled = textureFormat != 0;
+                textureBase = 0x06000000 + ((value & 0xFFFF) << 3);
+                textureRepeatS = (value & (1 << 16)) != 0;
+                textureRepeatT = (value & (1 << 17)) != 0;
+                textureFlipS = (value & (1 << 18)) != 0;
+                textureFlipT = (value & (1 << 19)) != 0;
+                textureWidth = 8 << ((value >>> 20) & 7);
+                textureHeight = 8 << ((value >>> 23) & 7);
+                textureColor0Transparent = (value & (1 << 29)) != 0;
                 break;
             }
             case 0x2B:
@@ -822,13 +835,21 @@ public final class NdsGpu3d {
                 if (texColor == 0) {
                     continue; // transparent texel
                 }
-                if (texColor != 0 && texColor != -1) {
+                int old = back[index];
+                if (texColor != -1) {
                     int tr = (texColor >>> 16) & 0xFF;
                     int tg = (texColor >>> 8) & 0xFF;
                     int tb = texColor & 0xFF;
+                    int ta = (texColor >>> 24) & 0xFF;
                     red = red * tr / 255;
                     green = green * tg / 255;
                     blue = blue * tb / 255;
+                    if (ta < 255 && (old >>> 24) != 0) {
+                        int textureInverse = 255 - ta;
+                        red = (red * ta + ((old >>> 16) & 0xFF) * textureInverse) / 255;
+                        green = (green * ta + ((old >>> 8) & 0xFF) * textureInverse) / 255;
+                        blue = (blue * ta + (old & 0xFF) * textureInverse) / 255;
+                    }
                 }
 
                 if (fogDensity > 0) {
@@ -844,7 +865,6 @@ public final class NdsGpu3d {
                 }
 
                 int color = 0xFF000000 | (red << 16) | (green << 8) | blue;
-                int old = back[index];
                 if (translucent && (old >>> 24) != 0) {
                     int inverseAlpha = 255 - alpha;
                     red = (red * alpha + ((old >>> 16) & 0xFF) * inverseAlpha) / 255;
@@ -859,46 +879,168 @@ public final class NdsGpu3d {
     }
 
     private int sampleTexture(float u, float v) {
-        if (!textureEnabled) {
+        if (!textureEnabled || textureFormat == 0) {
             return -1;
         }
-        if (u < 0f) u = 0f;
-        if (u > 1f) u = 1f;
-        if (v < 0f) v = 0f;
-        if (v > 1f) v = 1f;
-        int x = (int) (u * textureSize);
-        int y = (int) (v * textureSize);
-        if (x >= textureSize) x = textureSize - 1;
-        if (y >= textureSize) y = textureSize - 1;
-        int address;
-        int texel;
-        if (textureFormat == 1) {
-            address = textureBase + (y * (textureSize / 2)) + (x / 2);
-            int byteValue = machine.ppu.readVram(true, address) & 0xFF;
-            texel = (x & 1) == 0 ? (byteValue & 0x0F) : ((byteValue >>> 4) & 0x0F);
-        } else {
-            address = textureBase + (y * textureSize) + x;
-            texel = machine.ppu.readVram(true, address) & 0xFF;
+        int x = textureCoordinate(u, textureWidth, textureRepeatS, textureFlipS);
+        int y = textureCoordinate(v, textureHeight, textureRepeatT, textureFlipT);
+        switch (textureFormat) {
+            case 1: { // A3I5: 8bpp index with a 3-bit alpha
+                int value = readTexture8(x, y, textureWidth, 1);
+                int index = value & 0x1F;
+                int alpha3 = (value >>> 5) & 7;
+                if (textureColor0Transparent && index == 0) {
+                    return 0;
+                }
+                int alpha5 = alpha3 * 4 + alpha3 / 2;
+                return paletteColor(paletteBaseOffset + index * 2, alpha5 * 255 / 31);
+            }
+            case 2: { // 4-colour palette, 2bpp, 8-byte-aligned palette base
+                int value = readTexture8(x, y, textureWidth / 4, 4);
+                int index = (value >>> ((x & 3) * 2)) & 3;
+                if (textureColor0Transparent && index == 0) {
+                    return 0;
+                }
+                return paletteColor(paletteBaseOffset + index * 2, 255);
+            }
+            case 3: { // 16-colour palette, 4bpp
+                int value = readTexture8(x, y, textureWidth / 2, 2);
+                int index = (value >>> ((x & 1) * 4)) & 0x0F;
+                if (textureColor0Transparent && index == 0) {
+                    return 0;
+                }
+                return paletteColor(paletteBaseOffset + index * 2, 255);
+            }
+            case 4: { // 256-colour palette, 8bpp
+                int index = readTexture8(x, y, textureWidth, 1);
+                if (textureColor0Transparent && index == 0) {
+                    return 0;
+                }
+                return paletteColor(paletteBaseOffset + index * 2, 255);
+            }
+            case 5:
+                return sampleCompressedTexture(x, y);
+            case 6: { // A5I3: 8bpp index with a 5-bit alpha
+                int value = readTexture8(x, y, textureWidth, 1);
+                int index = value & 7;
+                int alpha5 = (value >>> 3) & 0x1F;
+                if (textureColor0Transparent && index == 0) {
+                    return 0;
+                }
+                return paletteColor(paletteBaseOffset + index * 2, alpha5 * 255 / 31);
+            }
+            case 7: { // direct colour: 16bpp RGB555 with an alpha bit
+                int value = readTexture16(textureBase + (y * textureWidth + x) * 2);
+                if ((value & 0x8000) == 0) {
+                    return 0;
+                }
+                return color15ToArgb(value & 0x7FFF);
+            }
+            default:
+                return -1;
         }
-        if (texel == 0) {
-            return 0; // transparent
-        }
-        return paletteColor(paletteBaseOffset + (texel & 0xFF) * 2);
     }
 
-    private int paletteColor(int address) {
-        // reuse NdsPpu palette through the machine? The 3D engine has its own palette window.
-        // Use the shared PPU palette for simplicity and determinism.
+    private static int textureCoordinate(float value, int size, boolean repeat, boolean flip) {
+        int coordinate = (int) Math.floor(value);
+        if (size <= 0) {
+            return 0;
+        }
+        if (!repeat) {
+            if (coordinate < 0) return 0;
+            if (coordinate >= size) return size - 1;
+            return coordinate;
+        }
+        int cell = Math.floorDiv(coordinate, size);
+        int local = Math.floorMod(coordinate, size);
+        if (flip && (cell & 1) != 0) {
+            local = size - 1 - local;
+        }
+        return local;
+    }
+
+    private int readTexture8(int x, int y, int bytesPerRow, int texelsPerByte) {
+        return machine.ppu.readVram(true, textureBase + y * bytesPerRow + x / texelsPerByte) & 0xFF;
+    }
+
+    private int readTexture16(int address) {
+        int lo = machine.ppu.readVram(true, address) & 0xFF;
+        int hi = machine.ppu.readVram(true, address + 1) & 0xFF;
+        return lo | (hi << 8);
+    }
+
+    private int readTexture32(int address) {
+        return readTexture16(address) | (readTexture16(address + 2) << 16);
+    }
+
+    /** Format 5: 4x4 blocks in slot 0/2, with per-block palette data in slot 1. */
+    private int sampleCompressedTexture(int x, int y) {
+        int blocksPerRow = textureWidth >>> 2;
+        int block = (y >>> 2) * blocksPerRow + (x >>> 2);
+        int blockAddress = textureBase + block * 4;
+        int values = readTexture32(blockAddress);
+        int texel = (values >>> (((y & 3) * 4 + (x & 3)) * 2)) & 3;
+
+        int slotOffset = textureBase - 0x06000000;
+        int auxBase;
+        int slotBase;
+        if (slotOffset < 0x40000) {
+            slotBase = 0x06000000;
+            auxBase = 0x06020000;
+        } else if (slotOffset < 0x60000) {
+            slotBase = 0x06040000;
+            auxBase = 0x06030000;
+        } else {
+            return 0;
+        }
+        int aux = readTexture16(auxBase + (blockAddress - slotBase) / 2);
+        int paletteOffset = aux & 0x3FFF;
+        int mode = (aux >>> 14) & 3;
+        int paletteAddress = paletteBaseOffset + paletteOffset * 4;
+        int color0 = read15(paletteAddress);
+        int color1 = read15(paletteAddress + 2);
+        int color2 = read15(paletteAddress + 4);
+        int color3 = read15(paletteAddress + 6);
+        int value;
+        switch (mode) {
+            case 0:
+                if (texel == 3) return 0;
+                value = texel == 0 ? color0 : texel == 1 ? color1 : color2;
+                break;
+            case 1:
+                if (texel == 3) return 0;
+                value = texel == 0 ? color0 : texel == 1 ? color1 : blend15(color0, color1, 1, 1, 1);
+                break;
+            case 2:
+                value = texel == 0 ? color0 : texel == 1 ? color1 : texel == 2 ? color2 : color3;
+                break;
+            default:
+                value = texel == 0 ? color0 : texel == 1 ? color1
+                        : texel == 2 ? blend15(color0, color1, 5, 3, 3)
+                        : blend15(color0, color1, 3, 5, 3);
+                break;
+        }
+        return color15ToArgb(value);
+    }
+
+    private int read15(int address) {
         int lo = machine.ppu.palette[address % machine.ppu.palette.length] & 0xFF;
         int hi = machine.ppu.palette[(address + 1) % machine.ppu.palette.length] & 0xFF;
-        int value = lo | (hi << 8);
-        int r = value & 0x1F;
-        int g = (value >>> 5) & 0x1F;
-        int b = (value >>> 10) & 0x1F;
-        r = (r << 3) | (r >>> 2);
-        g = (g << 3) | (g >>> 2);
-        b = (b << 3) | (b >>> 2);
-        return 0xFF000000 | (r << 16) | (g << 8) | b;
+        return lo | (hi << 8);
+    }
+
+    private static int blend15(int a, int b, int weightA, int weightB, int divisor) {
+        int r = (((a & 0x1F) * weightA + (b & 0x1F) * weightB) / divisor) & 0x1F;
+        int g = ((((a >>> 5) & 0x1F) * weightA + ((b >>> 5) & 0x1F) * weightB) / divisor) & 0x1F;
+        int bcol = ((((a >>> 10) & 0x1F) * weightA + ((b >>> 10) & 0x1F) * weightB) / divisor) & 0x1F;
+        return r | (g << 5) | (bcol << 10);
+    }
+
+    private int paletteColor(int address, int alpha) {
+        if (alpha <= 0) {
+            return 0; // fully transparent texel
+        }
+        return (alpha << 24) | (color15ToArgb(read15(address)) & 0x00FFFFFF);
     }
 
     private int litColor(int color15, float nx, float ny, float nz) {

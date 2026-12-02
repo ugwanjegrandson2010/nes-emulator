@@ -969,6 +969,24 @@ public final class NdsTests {
         }
     }
 
+    private static void texturedTriangle(NdsMachine machine, int texCoord, int texImage,
+            int paletteBase, int color) {
+        fifo(machine, 0x60, 0xBFFF0000);
+        fifo(machine, 0x2A, texImage);
+        fifo(machine, 0x2B, paletteBase);
+        fifo(machine, 0x29, 31 << 16);
+        fifo(machine, 0x40, 0);
+        fifo(machine, 0x20, color);
+        fifo(machine, 0x22, texCoord);
+        fifo(machine, 0x23, 0xF000F000, 0xF000);
+        fifo(machine, 0x22, texCoord);
+        fifo(machine, 0x23, 0xF0001000, 0xF000);
+        fifo(machine, 0x22, texCoord);
+        fifo(machine, 0x23, 0x1000F000, 0x1000);
+        fifo(machine, 0x41, 0);
+        fifo(machine, 0x50, 0);
+    }
+
     private static void dsAudio(Reporter reporter) throws Exception {
         NdsCore core = new NdsCore();
         core.loadRom(buildRom(idleProgram(), null));
@@ -1080,7 +1098,7 @@ public final class NdsTests {
                 machine.bus9.write8(0x06000000 + i, 1);
             }
             fifo(machine, 0x60, 0xBFFF0000);
-            fifo(machine, 0x2A, 0); // texture base 0, 8x8, 8bpp
+            fifo(machine, 0x2A, 0x10000000); // base 0, 8x8, 256-colour palette
             fifo(machine, 0x2B, 0); // palette base 0
             fifo(machine, 0x29, 31 << 16);
             fifo(machine, 0x40, 0);
@@ -1096,6 +1114,115 @@ public final class NdsTests {
                     ((frame[10 * 256 + 10] & 0xFF) > 240)
                             && (((frame[10 * 256 + 10] >>> 16) & 0xFF) < 8),
                     Integer.toHexString(frame[10 * 256 + 10]));
+        }
+
+        // 16-colour 4bpp texture, 16x8 (non-square), repeat+flip in both directions.
+        // Constant S=17, T=9 wraps and flips to texel (14,6), which is green here while
+        // every other texel is red. A square-size or non-flipping sampler reads red.
+        {
+            NdsCore core = new NdsCore();
+            core.loadRom(buildRom(idleProgram(), null));
+            NdsMachine machine = core.machine();
+            machine.bus9.write32(0x04000008, 0x00000000);
+            machine.bus9.write32(0x04000000, 0x00000008);
+            machine.ppu.palette[2] = (byte) 0x1F; // index 1: red
+            machine.ppu.palette[3] = (byte) 0x00;
+            machine.ppu.palette[4] = (byte) 0xE0; // index 2: green
+            machine.ppu.palette[5] = (byte) 0x03;
+            for (int i = 0; i < 64; i++) {
+                machine.bus9.write8(0x06000200 + i, 0x11);
+            }
+            machine.bus9.write8(0x06000200 + 55, 0x12); // texel (14,6) -> index 2
+            texturedTriangle(machine, 0x00980118, 0x0C1F0040, 0, 0x7FFF);
+            core.stepFrame();
+            int[] frame = core.framebuffer();
+            int pixel = frame[10 * 256 + 10];
+            check(reporter, "DS 3D: 4bpp texture respects non-square size, repeat and flip",
+                    ((pixel >>> 8) & 0xFF) > 240 && ((pixel >>> 16) & 0xFF) < 8
+                            && (pixel & 0xFF) < 8,
+                    Integer.toHexString(pixel));
+        }
+
+        // 4-colour 2bpp texture: every texel is palette index 2, so the polygon is green.
+        {
+            NdsCore core = new NdsCore();
+            core.loadRom(buildRom(idleProgram(), null));
+            NdsMachine machine = core.machine();
+            machine.bus9.write32(0x04000008, 0x00000000);
+            machine.bus9.write32(0x04000000, 0x00000008);
+            machine.ppu.palette[4] = (byte) 0xE0;
+            machine.ppu.palette[5] = (byte) 0x03;
+            for (int i = 0; i < 32; i++) {
+                machine.bus9.write8(0x06000300 + i, 0xAA);
+            }
+            texturedTriangle(machine, 0, 0x08100060, 0, 0x7FFF);
+            core.stepFrame();
+            int[] frame = core.framebuffer();
+            int pixel = frame[10 * 256 + 10];
+            check(reporter, "DS 3D: 2bpp palette texture decodes four colours per byte",
+                    ((pixel >>> 8) & 0xFF) > 240 && ((pixel >>> 16) & 0xFF) < 8
+                            && (pixel & 0xFF) < 8,
+                    Integer.toHexString(pixel));
+        }
+
+        // Direct-colour texture: one 16-bit RGB555 texel with the alpha bit set.
+        {
+            NdsCore core = new NdsCore();
+            core.loadRom(buildRom(idleProgram(), null));
+            NdsMachine machine = core.machine();
+            machine.bus9.write32(0x04000008, 0x00000000);
+            machine.bus9.write32(0x04000000, 0x00000008);
+            machine.bus9.write16(0x06000400, 0xFC00); // opaque blue
+            texturedTriangle(machine, 0, 0x1C000080, 0, 0x7FFF);
+            core.stepFrame();
+            int[] frame = core.framebuffer();
+            int pixel = frame[10 * 256 + 10];
+            check(reporter, "DS 3D: direct-colour texture reads RGB555 texels",
+                    (pixel & 0xFF) > 240 && ((pixel >>> 16) & 0xFF) < 8
+                            && ((pixel >>> 8) & 0xFF) < 8,
+                    Integer.toHexString(pixel));
+        }
+
+        // A3I5 texel with alpha 0 is transparent even though its palette colour is red.
+        {
+            NdsCore core = new NdsCore();
+            core.loadRom(buildRom(idleProgram(), null));
+            NdsMachine machine = core.machine();
+            machine.bus9.write32(0x04000008, 0x00000000);
+            machine.bus9.write32(0x04000000, 0x00000008);
+            machine.ppu.palette[2] = (byte) 0x1F;
+            machine.ppu.palette[3] = (byte) 0x00;
+            machine.bus9.write8(0x06000500, 0x01); // index 1, alpha 0
+            texturedTriangle(machine, 0, 0x040000A0, 0, 0x7FFF);
+            core.stepFrame();
+            int[] frame = core.framebuffer();
+            int pixel = frame[10 * 256 + 10];
+            check(reporter, "DS 3D: A3I5 texture honours per-texel alpha",
+                    (pixel & 0x00FFFFFF) == 0x00000000, Integer.toHexString(pixel));
+        }
+
+        // Compressed 4x4 texture: every texel is index 1 in block 0, whose slot-1 table
+        // selects mode 0 and palette entry 0. Palette colour 1 is blue.
+        {
+            NdsCore core = new NdsCore();
+            core.loadRom(buildRom(idleProgram(), null));
+            NdsMachine machine = core.machine();
+            machine.bus9.write32(0x04000008, 0x00000000);
+            machine.bus9.write32(0x04000000, 0x00000008);
+            machine.ppu.palette[0] = (byte) 0x1F; // colour 0: red
+            machine.ppu.palette[1] = (byte) 0x00;
+            machine.ppu.palette[2] = (byte) 0x00; // colour 1: blue
+            machine.ppu.palette[3] = (byte) 0x7C;
+            machine.bus9.write32(0x06000600, 0x55555555); // every texel -> index 1
+            machine.bus9.write16(0x06020300, 0);           // block 0: mode 0, palette offset 0
+            texturedTriangle(machine, 0, 0x140000C0, 0, 0x7FFF);
+            core.stepFrame();
+            int[] frame = core.framebuffer();
+            int pixel = frame[10 * 256 + 10];
+            check(reporter, "DS 3D: 4x4 compressed texture decodes its slot-1 palette table",
+                    (pixel & 0xFF) > 240 && ((pixel >>> 16) & 0xFF) < 8
+                            && ((pixel >>> 8) & 0xFF) < 8,
+                    Integer.toHexString(pixel));
         }
 
         // Lighting: opposite light gives zero diffuse, so the polygon is black.

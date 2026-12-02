@@ -13,7 +13,7 @@
 - Preserve deterministic frame stepping: `NdsMachine.stepFrame()` runs bounded ARM9/ARM7 slices and then renders.
 - Model the ARM9 math coprocessor as instant-completion hardware instead of leaving reads as zero.
 - Keep audio generation in the core (`NdsApu`) and hand samples to the host through a bounded queue.
-- Document unsupported features instead of silently degrading: VRAM bank router, CP15 timing accuracy, BIOS HLE completeness, IPC/PXI server, ADPCM edge cases, and 3D texture mapping remain partial.
+- Document unsupported features instead of silently degrading: VRAM bank router, CP15 timing accuracy, BIOS HLE completeness, IPC/PXI server, ADPCM edge cases, and 3D toon/edge/anti-aliasing remain partial.
 
 ## Implemented in this pass
 
@@ -47,12 +47,12 @@
 | PPU timing and frame stepping | Implemented deterministic frame stepping; cycle-accurate scanline timing unsupported |
 | Save-state serialization/reload | Implemented including derived VRAM state (version 2) |
 | Audio (SPU) | Implemented and tested deterministically (`dsAudio`, `dsPsgAudio`, `dsAudioRom`) |
-| 3D rendering | Partial: geometry FIFO and flat shading; textures unsupported |
+| 3D rendering | Partial: geometry FIFO, all GBATEK texture formats, non-square/repeat/flip sampling, lighting, fog, clipping and translucent sorting; toon/highlight, edge marking and anti-aliasing unsupported |
 
 ## Still open
 
 - Card-ready DMA trigger and timer cascade/count-up.
 - Full BIOS HLE and IPC/PXI services for retail SDK boot.
 - Cycle-accurate DMA/timer/PPU timing.
-- Textured 3D rendering.
+- Toon/highlight shading, edge marking and anti-aliasing in the 3D renderer.
 - Rockwrestler does not drive the SPU; audio acceptance is proven by the deterministic SPU tests/ROM above, not by Rockwrestler.

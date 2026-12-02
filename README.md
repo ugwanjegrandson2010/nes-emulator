@@ -100,7 +100,7 @@ while a v2 state restores native color mode. Tools can request DMG mode with `ne
 | DMA (all 4 channels per core, immediate and VBlank start), timers (4 per core) | Complete |
 | Keypad input | Complete |
 | 2D engines (main + sub): text backgrounds 16/256 colour, affine backgrounds, OAM sprites (4/8bpp, flips, priority), 15-bit bitmap mode 5 | Complete |
-| 3D geometry engine: command FIFO, four matrix stacks, 16/10-bit and differential vertices, triangle/quad lists and strips, vertex colours, polygon attributes, viewport, depth-tested rasteriser, buffer swap, BG0 compositing | Partial — no textures, lighting, fog, clipping or translucent sorting (see limitations) |
+| 3D geometry engine: command FIFO, four matrix stacks, 16/10-bit and differential vertices, triangle/quad lists and strips, vertex colours, polygon attributes, viewport, depth-tested rasteriser, buffer swap, BG0 compositing, all texture formats, lighting, fog, near-plane clipping and translucent sorting | Partial — toon/highlight shading, edge marking, anti-aliasing and clear strips remain (see limitations) |
 | Sound: 16 channels (PCM8, PCM16, IMA-ADPCM, PSG square and noise), volume/divider, panning, master volume, 32.768 kHz mono mixer | Complete for playback (capture and microphone are not modelled) |
 | BIOS calls used by homebrew: Div, CpuSet/CpuFastSet, BitUnPack, LZ77, Run-Length, Halt/VBlankIntrWait | Complete |
 | Save states | Single slot per game; not all hardware state is saved (3D and sound state are not) |
@@ -594,11 +594,13 @@ creates an `EmulatorCore`.
 
 **Nintendo DS**
 
-- **3D is untextured and unlit.** The geometry engine runs polygons through the real FIFO,
-  matrices, viewport and depth buffer, but textures, lighting, toon/highlight shading, fog, edge
-  marking and painter's-order translucent sorting are not modelled. Polygons are filled with
-  their vertex colour, and a polygon with a vertex behind the camera is dropped instead of being
-  clipped. Games that draw their world entirely with textured 3D still look flat and colourless.
+- **3D is textured but not fully shaded.** The geometry engine runs polygons through the real
+  FIFO, matrices, viewport and depth buffer, decodes every GBATEK texture format (4/16/256-colour
+  palettes, A3I5, A5I3, 4x4 compressed and direct colour), handles non-square sizes, repeat/clamp,
+  flip and colour-zero transparency, and applies basic lighting, fog, near-plane clipping and
+  painter's-order translucent sorting. Toon/highlight shading, edge marking, anti-aliasing and
+  clear-colour/clear-depth strips are not modelled, and texture alpha is composed inside the 3D
+  buffer rather than against the 2D layers.
 - **Sound is playback only.** All 16 channels decode PCM8, PCM16, IMA-ADPCM, PSG square and noise
   at 32.768 kHz into a mono mixer, but the DS capture unit, microphone input, surround and the
   ARM7 timer-driven sample clock edge cases are not modelled.
