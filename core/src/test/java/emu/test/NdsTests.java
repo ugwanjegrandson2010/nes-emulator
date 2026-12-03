@@ -52,6 +52,7 @@ public final class NdsTests {
         ds3dGeometry(reporter);
         ds3dAdvanced(reporter);
         ds3dToonShading(reporter);
+        ds3dEdges(reporter);
         dsIpcFifo(reporter);
         dsInput(reporter);
         dsSaveState(reporter);
@@ -1420,6 +1421,138 @@ public final class NdsTests {
             int read = machine.bus9.read16(0x04000380 + 7 * 2);
             check(reporter, "DS 3D: shading table round-trips through the ARM9 bus",
                     read == 0x4210, Integer.toHexString(read));
+        }
+    }
+
+    private static int vertexWord(int x, int y) {
+        return ((y & 0xFFFF) << 16) | (x & 0xFFFF);
+    }
+
+    /** One screen-half quad with its own polygon ID, depth and flat vertex colour. */
+    private static void sceneQuad(NdsMachine machine, int id, int z, int color, boolean leftHalf) {
+        int xa = leftHalf ? 0xF000 : 0x0000;
+        int xb = leftHalf ? 0x0000 : 0x1000;
+        fifo(machine, 0x29, (31 << 16) | (id << 24));
+        fifo(machine, 0x40, 1); // quad list
+        fifo(machine, 0x20, color);
+        fifo(machine, 0x23, vertexWord(xa, 0xF000), z);
+        fifo(machine, 0x23, vertexWord(xa, 0x1000), z);
+        fifo(machine, 0x23, vertexWord(xb, 0x1000), z);
+        fifo(machine, 0x23, vertexWord(xb, 0xF000), z);
+        fifo(machine, 0x41, 0);
+    }
+
+    private static int greenEdgePixels(int[] frame, int row) {
+        int count = 0;
+        for (int x = 0; x < 256; x++) {
+            int pixel = frame[row * 256 + x];
+            if (((pixel >>> 8) & 0xFF) > 200 && ((pixel >>> 16) & 0xFF) < 40
+                    && (pixel & 0xFF) < 80) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static void ds3dEdges(Reporter reporter) throws Exception {
+        // Edge marking: two adjacent opaque quads with different polygon IDs and depths. The
+        // nearer (left, ID 8 -> edge colour entry 1) side of the shared boundary is outlined;
+        // interiors keep their fill colour and the farther side is not outlined.
+        {
+            NdsCore core = new NdsCore();
+            core.loadRom(buildRom(idleProgram(), null));
+            NdsMachine machine = core.machine();
+            machine.bus9.write32(0x04000008, 0x00000000);
+            machine.bus9.write32(0x04000000, 0x00000008);
+            machine.bus9.write16(0x04000060, 0x0020);              // edge marking on
+            machine.bus9.write16(0x04000330 + 1 * 2, 0x03E0);      // entry 1: green
+            sceneQuad(machine, 8, 0x0800, 0x7C00, true);           // near, blue, ID 8
+            sceneQuad(machine, 0, 0x1000, 0x7C00, false);          // far, blue, ID 0
+            fifo(machine, 0x50, 0);
+            core.stepFrame();
+            int[] frame = core.framebuffer();
+            int interiorLeft = frame[100 * 256 + 40];
+            int interiorRight = frame[100 * 256 + 200];
+            int edges = greenEdgePixels(frame, 100);
+            check(reporter, "DS 3D: edge marking outlines the polygon boundary with its edge colour",
+                    edges == 1
+                            && ((interiorLeft >>> 16) & 0xFF) < 8 && (interiorLeft & 0xFF) > 240
+                            && ((interiorRight >>> 16) & 0xFF) < 8 && (interiorRight & 0xFF) > 240,
+                    edges + " green, " + Integer.toHexString(interiorLeft) + " / "
+                            + Integer.toHexString(interiorRight));
+        }
+
+        // Edge alpha: with anti-aliasing enabled the edge blends at DeSmuME's 16/31 alpha, so the
+        // silhouette over the empty backdrop is a green/blue mix, not solid green, and the
+        // backdrop itself stays untouched. AA cannot soften this pixel because no drawn neighbour
+        // carries a different polygon ID.
+        {
+            NdsCore core = new NdsCore();
+            core.loadRom(buildRom(idleProgram(), null));
+            NdsMachine machine = core.machine();
+            machine.bus9.write32(0x04000008, 0x00000000);
+            machine.bus9.write32(0x04000000, 0x00000008);
+            machine.bus9.write16(0x04000060, 0x0030);              // edge marking + AA
+            machine.bus9.write16(0x04000330 + 1 * 2, 0x03E0);      // entry 1: green
+            sceneQuad(machine, 8, 0x0800, 0x7C00, true);           // blue quad, empty right half
+            fifo(machine, 0x50, 0);
+            core.stepFrame();
+            int[] frame = core.framebuffer();
+            int edge = frame[100 * 256 + 127];
+            int backdrop = frame[100 * 256 + 128];
+            int interior = frame[100 * 256 + 40];
+            int green = (edge >>> 8) & 0xFF;
+            int blue = edge & 0xFF;
+            check(reporter, "DS 3D: edge alpha blends the edge colour over the pixel beneath",
+                    ((edge >>> 16) & 0xFF) < 16 && green > 110 && green < 150
+                            && blue > 100 && blue < 145
+                            && interior == 0xFF0000FF
+                            && backdrop == 0xFF000000,
+                    Integer.toHexString(edge) + " / " + Integer.toHexString(backdrop));
+        }
+
+        // Anti-aliasing alone: only the boundary pixels soften; both interiors stay exact.
+        {
+            NdsCore core = new NdsCore();
+            core.loadRom(buildRom(idleProgram(), null));
+            NdsMachine machine = core.machine();
+            machine.bus9.write32(0x04000008, 0x00000000);
+            machine.bus9.write32(0x04000000, 0x00000008);
+            machine.bus9.write16(0x04000060, 0x0010);              // AA only
+            sceneQuad(machine, 1, 0x0800, 0x7C00, true);           // blue, nearer
+            sceneQuad(machine, 2, 0x1000, 0x03E0, false);          // green, farther
+            fifo(machine, 0x50, 0);
+            core.stepFrame();
+            int[] frame = core.framebuffer();
+            int leftEdge = frame[100 * 256 + 127];
+            int rightEdge = frame[100 * 256 + 128];
+            int interiorLeft = frame[100 * 256 + 40];
+            int interiorRight = frame[100 * 256 + 200];
+            boolean softened = ((leftEdge >>> 8) & 0xFF) > 90 && (leftEdge & 0xFF) > 90;
+            boolean rightUntouched = ((rightEdge >>> 8) & 0xFF) > 240
+                    && ((rightEdge >>> 16) & 0xFF) < 8 && (rightEdge & 0xFF) < 8;
+            check(reporter, "DS 3D: anti-aliasing softens only the edge pixels",
+                    softened && rightUntouched
+                            && interiorLeft == 0xFF0000FF && interiorRight == 0xFF00FF00,
+                    Integer.toHexString(leftEdge) + " / " + Integer.toHexString(rightEdge)
+                            + " / " + Integer.toHexString(interiorLeft) + " / "
+                            + Integer.toHexString(interiorRight));
+        }
+
+        // The eight edge colours are real ARM9 registers at 0x04000330.
+        {
+            NdsCore core = new NdsCore();
+            core.loadRom(buildRom(idleProgram(), null));
+            NdsMachine machine = core.machine();
+            machine.bus9.write16(0x04000330 + 3 * 2, 0x7C1F);
+            int halfword = machine.bus9.read16(0x04000330 + 3 * 2);
+            machine.bus9.write32(0x04000330 + 4, 0x421003E0);
+            int word = machine.bus9.read32(0x04000330 + 4);
+            int untouched = machine.bus9.read16(0x04000330 + 7 * 2);
+            check(reporter, "DS 3D: edge colours round-trip through the ARM9 bus",
+                    halfword == 0x7C1F && word == 0x421003E0 && untouched == 0,
+                    Integer.toHexString(halfword) + " / " + Integer.toHexString(word) + " / "
+                            + Integer.toHexString(untouched));
         }
     }
 

@@ -13,7 +13,7 @@
 - Preserve deterministic frame stepping: `NdsMachine.stepFrame()` runs bounded ARM9/ARM7 slices and then renders.
 - Model the ARM9 math coprocessor as instant-completion hardware instead of leaving reads as zero.
 - Keep audio generation in the core (`NdsApu`) and hand samples to the host through a bounded queue.
-- Document unsupported features instead of silently degrading: VRAM bank router, CP15 timing accuracy, BIOS HLE completeness, IPC/PXI server, ADPCM edge cases, and 3D toon/edge/anti-aliasing remain partial.
+- Document unsupported features instead of silently degrading: VRAM bank router, CP15 timing accuracy, BIOS HLE completeness, IPC/PXI server, ADPCM edge cases, and 3D clear strips remain partial.
 
 ## Implemented in this pass
 
@@ -24,12 +24,13 @@
 - Added HBlank DMA triggers to `stepFrame` and serialized `vram`/`vramcnt` in save states (save-state version bumped to 2).
 - Audio tests (`dsAudio`, `dsPsgAudio`) exercise the SPU deterministically and produce non-zero output.
 - Added the 32-entry toon/highlight shading table at `0x04000380..0x040003BF`, routed through `NdsMachine.readIo`/`writeIo`, with `DISP3DCNT` bit 1 choosing toon or highlight for `POLYGON_ATTR` mode 2.
+- Added the eight edge colours at `0x04000330..0x0400033F` as real ARM9 registers, a per-pixel polygon-ID buffer, depth/neighbour edge detection and the per-frame edge pass. `DISP3DCNT` bit 5 enables edge marking and bit 4 enables edge-only anti-aliasing; edge colour blends at 31/31 alpha, or 16/31 when AA is on.
 - Re-ran the full suite and the Rockwrestler headless target.
 
 ## Verification
 
 - `javac --release 8` succeeds.
-- Full JVM suite: 276 passed, 0 failed.
+- Full JVM suite: 280 passed, 0 failed.
 - Rockwrestler: 47,518 of 98,304 pixels non-black; audio is zero because that ROM does not use the SPU.
 
 ## Subsystem status
@@ -48,12 +49,12 @@
 | PPU timing and frame stepping | Implemented deterministic frame stepping; cycle-accurate scanline timing unsupported |
 | Save-state serialization/reload | Implemented including derived VRAM state (version 2) |
 | Audio (SPU) | Implemented and tested deterministically (`dsAudio`, `dsPsgAudio`, `dsAudioRom`) |
-| 3D rendering | Partial: geometry FIFO, all GBATEK texture formats, non-square/repeat/flip sampling, lighting, fog, clipping, translucent sorting and toon/highlight shading; edge marking and anti-aliasing unsupported |
+| 3D rendering | Partial: geometry FIFO, all GBATEK texture formats, non-square/repeat/flip sampling, lighting, fog, clipping, translucent sorting, toon/highlight shading, per-polygon edge marking and edge-only anti-aliasing; clear strips unsupported |
 
 ## Still open
 
 - Card-ready DMA trigger and timer cascade/count-up.
 - Full BIOS HLE and IPC/PXI services for retail SDK boot.
 - Cycle-accurate DMA/timer/PPU timing.
-- Edge marking and anti-aliasing in the 3D renderer.
+- Clear-colour/clear-depth strips in the 3D renderer.
 - Rockwrestler does not drive the SPU; audio acceptance is proven by the deterministic SPU tests/ROM above, not by Rockwrestler.

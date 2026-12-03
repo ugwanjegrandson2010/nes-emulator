@@ -1,3 +1,48 @@
+# MilliEmu 2.0 — DS 3D edge marking and anti-aliasing
+
+Released 2026-12-03.
+
+- **Package:** `emu.android` · **Android 5.0+ (API 21)** · no permissions, no network
+- **Size:** 306,705 bytes
+- **SHA-256:** `b5d4935c7411d97ecc8cca71a3faf25de04cb729e1b0be8c928d2bb6b8b1d0c6`
+- **Signed:** v1 + v2 schemes, self-signed key `CN=MilliEmu` (committed in `keystore/`)
+
+## Polygons get outlined and softened edges
+
+DS games rely on edge marking for cell-shaded outlines and on anti-aliasing to hide polygon stair
+steps. 2.0 adds both to the software renderer:
+
+- `0x04000330..0x0400033F` is a real eight-entry RGB555 edge-colour table, readable and writable
+  through the ARM9 bus. GBATEK groups polygon IDs by eight, so a pixel uses entry `polygonID >> 3`.
+- The rasteriser keeps a polygon ID per pixel. A pixel is an edge when an orthogonal neighbour has
+  a different ID and this pixel is nearer; the clear/rear plane counts as ID 0 at maximum depth, so
+  silhouettes against the backdrop are outlined too.
+- `DISP3DCNT` bit 5 enables edge marking. The edge colour blends into the pixel at full alpha, or at
+  16/31 when anti-aliasing is on (DeSmuME's edge blend).
+- `DISP3DCNT` bit 4 enables anti-aliasing, which softens only detected edge pixels toward their
+  drawn differing neighbours. Interiors are never touched.
+- Edge marking and AA run after the existing opaque and translucent passes, so lighting, texture,
+  fog, clipping, sorting and toon/highlight shading all compose exactly as before.
+
+## A correction to the record
+
+`0x04000340` is **`ALPHA_TEST_REF`** (bits 0-4), not an edge-alpha register; the DS has no
+programmed edge-alpha register. Edge blending strength comes from the anti-aliasing mode, and the
+edge table index is `polygonID >> 3`, not the low three ID bits.
+
+## Verification
+
+`280 passed, 0 failed` with `java -cp build/classes:build/test-classes emu.test.TestRunner`,
+including four new checks: a two-polygon boundary outlined with the correct edge colour, edge alpha
+blending over the pixel beneath while the backdrop stays clear, AA changing only boundary pixels
+with both interiors byte-exact, and the edge-colour registers round-tripping through the ARM9 bus.
+With the edge pass disabled, the three behaviour checks fail and the rest stay green. Debug and
+signed release Gradle builds succeed.
+
+Not modelled yet: clear-colour/clear-depth strips, and AA is a deterministic neighbour average
+rather than the hardware's per-edge coverage value. No on-device Android run or commercial-ROM
+compatibility test was performed.
+
 # MilliEmu 1.9 — DS 3D toon and highlight shading
 
 Released 2026-12-03.

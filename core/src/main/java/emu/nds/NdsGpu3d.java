@@ -10,12 +10,12 @@ package emu.nds;
  * surface flags), triangle/quad lists and strips, the viewport, gamma-free 15-bit colour output,
  * W-less Z depth testing, near-plane clipping, textured polygons (all eight GBATEK formats,
  * non-square sizes, repeat/clamp, flip and colour-zero transparency), basic lighting, fog,
- * deterministic translucent sorting, and toon/highlight shading from the 32-entry
- * {@code 0x04000380} table.
+ * deterministic translucent sorting, toon/highlight shading from the 32-entry {@code 0x04000380}
+ * table, and per-polygon edge marking plus edge-only anti-aliasing from the eight-entry
+ * {@code 0x04000330} table.
  *
- * <p>Not modelled: texture-coordinate transform modes, edge marking, anti-aliasing,
- * clear-colour/clear-depth strips, and exact texture-alpha composition against the 2D layers.
- * Those limits are documented in the README.
+ * <p>Not modelled: texture-coordinate transform modes, clear-colour/clear-depth strips, and exact
+ * texture-alpha composition against the 2D layers. Those limits are documented in the README.
  */
 public final class NdsGpu3d {
 
@@ -60,6 +60,12 @@ public final class NdsGpu3d {
     /** 32 RGB555 entries written through {@code 0x04000380..0x040003BF}. */
     private final int[] toonTable = new int[32];
 
+    // ------------------------------------------------------------------ edge marking state
+    /** Eight RGB555 edge colours at {@code 0x04000330..0x0400033F}, indexed by polygon ID >> 3. */
+    private final int[] edgeTable = new int[8];
+    /** Polygon ID per pixel for the edge pass; the clear/rear-plane ID is 0. */
+    private final byte[] polygonId = new byte[WIDTH * HEIGHT];
+
     // ------------------------------------------------------------------ fog state
     private int fogColor = 0x7FFF;
     private int fogDensity;
@@ -69,8 +75,10 @@ public final class NdsGpu3d {
         final Vertex a, b, c;
         final int order;
         final float depth;
-        PendingTriangle(Vertex a, Vertex b, Vertex c, int order, float depth) {
+        final int id;
+        PendingTriangle(Vertex a, Vertex b, Vertex c, int order, float depth, int id) {
             this.a = a; this.b = b; this.c = c; this.order = order; this.depth = depth;
+            this.id = id;
         }
     }
     private final java.util.ArrayList<PendingTriangle> translucentQueue =
@@ -141,6 +149,8 @@ public final class NdsGpu3d {
         ambientColor = 0x7FFF;
         lightColor = 0x7FFF;
         java.util.Arrays.fill(toonTable, 0);
+        java.util.Arrays.fill(edgeTable, 0);
+        java.util.Arrays.fill(polygonId, (byte) 0);
         fogColor = 0x7FFF;
         fogDensity = 0;
         translucentQueue.clear();
@@ -173,6 +183,37 @@ public final class NdsGpu3d {
             int entry = index >> 1;
             toonTable[entry] = (toonTable[entry] & ~mask) | (((value >>> (8 * i)) & 0xFF) << shift);
         }
+    }
+
+    /**
+     * Reads or writes the eight edge colours at {@code 0x04000330}. GBATEK groups polygon IDs by
+     * eight, so the colour for a pixel is {@code edgeTable[polygonId >> 3]}.
+     */
+    public void writeEdgeTable(int byteOffset, int value, int size) {
+        for (int i = 0; i < size; i++) {
+            int index = byteOffset + i;
+            if (index < 0 || index >= 0x10) {
+                continue;
+            }
+            int shift = (index & 1) * 8;
+            int mask = 0xFF << shift;
+            int entry = index >> 1;
+            edgeTable[entry] = (edgeTable[entry] & ~mask) | (((value >>> (8 * i)) & 0xFF) << shift);
+        }
+    }
+
+    public int readEdgeTable(int byteOffset, int size) {
+        int result = 0;
+        for (int i = 0; i < size; i++) {
+            int index = byteOffset + i;
+            int value = 0;
+            if (index >= 0 && index < 0x10) {
+                int shift = (index & 1) * 8;
+                value = (edgeTable[index >> 1] >>> shift) & 0xFF;
+            }
+            result |= value << (8 * i);
+        }
+        return result;
     }
 
     public int readToonTable(int byteOffset, int size) {
@@ -721,6 +762,7 @@ public final class NdsGpu3d {
         int alphaBits = (polygonAttr >>> 16) & 0x1F;
         int alpha = alphaBits == 0 ? 255 : alphaBits * 255 / 31;
         boolean translucent = alpha < 255;
+        int id = (polygonAttr >>> 24) & 0x3F;
         float depthKey = (a.cz / (Math.abs(a.cw) + 0.0001f)
                 + b.cz / (Math.abs(b.cw) + 0.0001f)
                 + c.cz / (Math.abs(c.cw) + 0.0001f)) / 3f;
@@ -729,9 +771,9 @@ public final class NdsGpu3d {
             Vertex t1 = clipped.get(i);
             Vertex t2 = clipped.get(i + 1);
             if (translucent) {
-                translucentQueue.add(new PendingTriangle(t0, t1, t2, triangleCounter++, depthKey));
+                translucentQueue.add(new PendingTriangle(t0, t1, t2, triangleCounter++, depthKey, id));
             } else {
-                rasterizeTriangle(t0, t1, t2);
+                rasterizeTriangle(t0, t1, t2, id);
             }
         }
     }
@@ -803,7 +845,7 @@ public final class NdsGpu3d {
         return v;
     }
 
-    private void rasterizeTriangle(Vertex a, Vertex b, Vertex c) {
+    private void rasterizeTriangle(Vertex a, Vertex b, Vertex c, int polygon) {
         if (!project(a, 0) || !project(b, 3) || !project(c, 6)) {
             return;
         }
@@ -914,6 +956,7 @@ public final class NdsGpu3d {
                 }
                 back[index] = color;
                 depth[index] = depthValue;
+                polygonId[index] = (byte) polygon;
             }
         }
     }
@@ -1153,6 +1196,104 @@ public final class NdsGpu3d {
         return 0xFF000000 | (red << 16) | (green << 8) | blue;
     }
 
+    /**
+     * Edge marking and anti-aliasing, run once per frame before the buffer is published.
+     *
+     * <p>A pixel is an edge when an orthogonal neighbour has a different polygon ID and this pixel
+     * is nearer than that neighbour (melonDS' test). The rear/clear plane counts as ID 0 at maximum
+     * depth, so silhouettes against the backdrop are edges too. Edge marking blends the
+     * {@code 0x04000330} entry for {@code id >> 3} into the pixel; with anti-aliasing enabled the
+     * blend uses DeSmuME's 16/31 edge alpha, and the same edge pixels are then softened half-way
+     * toward the average of their drawn, differently-identified neighbours. Interior pixels are
+     * never touched.
+     */
+    private void applyEdgeEffects() {
+        int displayControl = machine.ppu.main.read16(0x60);
+        boolean edgeMarking = (displayControl & 0x0020) != 0;
+        boolean antiAliasing = (displayControl & 0x0010) != 0;
+        if (!edgeMarking && !antiAliasing) {
+            return;
+        }
+        int[] colors = back.clone();
+        int[] depths = depth.clone();
+        byte[] ids = polygonId.clone();
+        int edgeAlpha = antiAliasing ? 16 : 31;
+        int[] dx = {-1, 1, 0, 0};
+        int[] dy = {0, 0, -1, 1};
+        for (int y = 0; y < HEIGHT; y++) {
+            for (int x = 0; x < WIDTH; x++) {
+                int index = y * WIDTH + x;
+                if (depths[index] == Integer.MAX_VALUE) {
+                    continue; // nothing was drawn here
+                }
+                int id = ids[index] & 0xFF;
+                boolean edge = false;
+                for (int i = 0; i < 4 && !edge; i++) {
+                    int nx = x + dx[i];
+                    int ny = y + dy[i];
+                    if (nx < 0 || nx >= WIDTH || ny < 0 || ny >= HEIGHT) {
+                        continue;
+                    }
+                    int neighbor = ny * WIDTH + nx;
+                    if ((ids[neighbor] & 0xFF) != id && depths[index] < depths[neighbor]) {
+                        edge = true;
+                    }
+                }
+                if (!edge) {
+                    continue;
+                }
+                int color = colors[index];
+                if (edgeMarking) {
+                    color = blendEdgeColor(color, edgeTable[id >> 3], edgeAlpha);
+                }
+                if (antiAliasing) {
+                    color = softenEdge(color, colors, ids, depths, x, y, id);
+                }
+                back[index] = color;
+            }
+        }
+    }
+
+    /** Blends a 15-bit edge colour into an ARGB pixel at a 0..31 alpha. */
+    private static int blendEdgeColor(int pixel, int edge15, int alpha) {
+        int edge = color15ToArgb(edge15);
+        int inverse = 31 - alpha;
+        int red = ((((edge >>> 16) & 0xFF) * alpha + ((pixel >>> 16) & 0xFF) * inverse) / 31);
+        int green = ((((edge >>> 8) & 0xFF) * alpha + ((pixel >>> 8) & 0xFF) * inverse) / 31);
+        int blue = (((edge & 0xFF) * alpha + (pixel & 0xFF) * inverse) / 31);
+        return 0xFF000000 | (red << 16) | (green << 8) | blue;
+    }
+
+    /**
+     * Softens an edge pixel half-way toward the average colour of the drawn neighbours that carry
+     * a different polygon ID. With no drawn differing neighbour (a silhouette against the backdrop)
+     * the pixel is left alone, so anti-aliasing can only ever change detected edge pixels.
+     */
+    private static int softenEdge(int pixel, int[] colors, byte[] ids, int[] depths,
+            int x, int y, int id) {
+        int sumRed = 0;
+        int sumGreen = 0;
+        int sumBlue = 0;
+        int count = 0;
+        if (x > 0) { int n = y * WIDTH + x - 1; if (isSofteningNeighbor(n, colors, ids, depths, id)) { sumRed += (colors[n] >>> 16) & 0xFF; sumGreen += (colors[n] >>> 8) & 0xFF; sumBlue += colors[n] & 0xFF; count++; } }
+        if (x < WIDTH - 1) { int n = y * WIDTH + x + 1; if (isSofteningNeighbor(n, colors, ids, depths, id)) { sumRed += (colors[n] >>> 16) & 0xFF; sumGreen += (colors[n] >>> 8) & 0xFF; sumBlue += colors[n] & 0xFF; count++; } }
+        if (y > 0) { int n = (y - 1) * WIDTH + x; if (isSofteningNeighbor(n, colors, ids, depths, id)) { sumRed += (colors[n] >>> 16) & 0xFF; sumGreen += (colors[n] >>> 8) & 0xFF; sumBlue += colors[n] & 0xFF; count++; } }
+        if (y < HEIGHT - 1) { int n = (y + 1) * WIDTH + x; if (isSofteningNeighbor(n, colors, ids, depths, id)) { sumRed += (colors[n] >>> 16) & 0xFF; sumGreen += (colors[n] >>> 8) & 0xFF; sumBlue += colors[n] & 0xFF; count++; } }
+        if (count == 0) {
+            return pixel;
+        }
+        int red = (((pixel >>> 16) & 0xFF) + sumRed / count) / 2;
+        int green = (((pixel >>> 8) & 0xFF) + sumGreen / count) / 2;
+        int blue = ((pixel & 0xFF) + sumBlue / count) / 2;
+        return 0xFF000000 | (red << 16) | (green << 8) | blue;
+    }
+
+    private static boolean isSofteningNeighbor(int index, int[] colors, byte[] ids, int[] depths, int id) {
+        return depths[index] != Integer.MAX_VALUE
+                && (ids[index] & 0xFF) != id
+                && (colors[index] >>> 24) != 0;
+    }
+
     /** SWAP_BUFFERS: flush translucent polygons back-to-front, then publish. */
     private void swapBuffers() {
         java.util.ArrayList<PendingTriangle> sorted = new java.util.ArrayList<PendingTriangle>(translucentQueue);
@@ -1165,12 +1306,14 @@ public final class NdsGpu3d {
             }
         });
         for (PendingTriangle triangle : sorted) {
-            rasterizeTriangle(triangle.a, triangle.b, triangle.c);
+            rasterizeTriangle(triangle.a, triangle.b, triangle.c, triangle.id);
         }
         translucentQueue.clear();
+        applyEdgeEffects();
         System.arraycopy(back, 0, front, 0, front.length);
         java.util.Arrays.fill(back, 0);
         java.util.Arrays.fill(depth, Integer.MAX_VALUE);
+        java.util.Arrays.fill(polygonId, (byte) 0);
         hasContent = true;
     }
 }

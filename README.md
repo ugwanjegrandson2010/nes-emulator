@@ -29,11 +29,11 @@ cannot read are handed to an installed Flycast app instead. MilliEmu does not em
 ## Install it without building anything
 
 Download the signed APK from the [Releases page](https://github.com/ugwanjegrandson2010/nes-emulator/releases/latest) —
-`MilliEmu-1.9.apk`, ~300 KB, Android 5.0+ — copy it to your phone, tap it, allow
+`MilliEmu-2.0.apk`, ~307 KB, Android 5.0+ — copy it to your phone, tap it, allow
 "install unknown apps" for your file manager, and open it. No JDK, SDK, Gradle or Android Studio
 required.
 
-**Warning:** The `1.9` APK uses a public signing key committed in `keystore/`. A matching
+**Warning:** The `2.0` APK uses a public signing key committed in `keystore/`. A matching
 signature does not prove an APK came from this project. Use the linked release page, not a
 third-party mirror.
 
@@ -100,7 +100,7 @@ while a v2 state restores native color mode. Tools can request DMG mode with `ne
 | DMA (all 4 channels per core, immediate and VBlank start), timers (4 per core) | Complete |
 | Keypad input | Complete |
 | 2D engines (main + sub): text backgrounds 16/256 colour, affine backgrounds, OAM sprites (4/8bpp, flips, priority), 15-bit bitmap mode 5 | Complete |
-| 3D geometry engine: command FIFO, four matrix stacks, 16/10-bit and differential vertices, triangle/quad lists and strips, vertex colours, polygon attributes, viewport, depth-tested rasteriser, buffer swap, BG0 compositing, all texture formats, lighting, fog, near-plane clipping, translucent sorting and toon/highlight shading | Partial — edge marking, anti-aliasing and clear strips remain (see limitations) |
+| 3D geometry engine: command FIFO, four matrix stacks, 16/10-bit and differential vertices, triangle/quad lists and strips, vertex colours, polygon attributes, viewport, depth-tested rasteriser, buffer swap, BG0 compositing, all texture formats, lighting, fog, near-plane clipping, translucent sorting, toon/highlight shading, per-polygon edge marking and edge-only anti-aliasing | Partial — clear-colour/clear-depth strips remain (see limitations) |
 | Sound: 16 channels (PCM8, PCM16, IMA-ADPCM, PSG square and noise), volume/divider, panning, master volume, 32.768 kHz mono mixer | Complete for playback (capture and microphone are not modelled) |
 | BIOS calls used by homebrew: Div, CpuSet/CpuFastSet, BitUnPack, LZ77, Run-Length, Halt/VBlankIntrWait | Complete |
 | Save states | Single slot per game; not all hardware state is saved (3D and sound state are not) |
@@ -388,7 +388,10 @@ cartridge loader, memory map and both picture engines:
   three 16-bit vertices, then a buffer swap) lands on the screen in the right pixels, and the rest
   of the screen keeps the 2D backdrop. Toon/highlight shading is checked through the real ARM9 bus:
   a shaded polygon takes its colour from the 32-entry `0x04000380` table, highlight mode adds it,
-  modulation mode ignores it, and the table reads back unchanged.
+  modulation mode ignores it, and the table reads back unchanged. Edge marking and anti-aliasing
+  are checked through the same bus: a two-polygon scene is outlined with the `0x04000330` colour
+  for the nearer polygon's ID group, the edge alpha blends the colour over the pixel beneath, and
+  anti-aliasing changes only boundary pixels while both interiors stay exact.
 - **Sound**: a looping PCM8 channel and a PSG square wave each produce non-silent samples with the
   expected polarity changes, read back through `NdsCore.readAudio`.
 - **KEY1 secure area**: encrypted images require a 16 KiB BIOS, a wrong BIOS is rejected, a
@@ -602,8 +605,12 @@ creates an `EmulatorCore`.
   flip and colour-zero transparency, and applies basic lighting, fog, near-plane clipping and
   painter's-order translucent sorting. Toon/highlight shading from the 32-entry shading table also
   works, selected per polygon and switched between toon and highlight by `DISP3DCNT` bit 1. Edge
-  marking, anti-aliasing and clear-colour/clear-depth strips are not modelled, and texture alpha is
-  composed inside the 3D buffer rather than against the 2D layers.
+  marking reads the eight RGB555 colours at `0x04000330` (entry `polygonID >> 3`) and outlines
+  pixels whose orthogonal neighbour has a different polygon ID and is farther away; `DISP3DCNT`
+  bit 5 enables it. Anti-aliasing (`DISP3DCNT` bit 4) softens only those detected edge pixels and
+  never the interiors. Clear-colour/clear-depth strips are still not modelled, texture alpha is
+  composed inside the 3D buffer rather than against the 2D layers, and edge anti-aliasing is a
+  deterministic neighbour-average rather than the hardware's per-edge coverage value.
 - **Sound is playback only.** All 16 channels decode PCM8, PCM16, IMA-ADPCM, PSG square and noise
   at 32.768 kHz into a mono mixer, but the DS capture unit, microphone input, surround and the
   ARM7 timer-driven sample clock edge cases are not modelled.
