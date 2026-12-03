@@ -23,12 +23,13 @@
 - ARM7 VRAM accesses now use the ARM7 mapping instead of the ARM9 one.
 - Added HBlank DMA triggers to `stepFrame` and serialized `vram`/`vramcnt` in save states (save-state version bumped to 2).
 - Audio tests (`dsAudio`, `dsPsgAudio`) exercise the SPU deterministically and produce non-zero output.
+- Added the 32-entry toon/highlight shading table at `0x04000380..0x040003BF`, routed through `NdsMachine.readIo`/`writeIo`, with `DISP3DCNT` bit 1 choosing toon or highlight for `POLYGON_ATTR` mode 2.
 - Re-ran the full suite and the Rockwrestler headless target.
 
 ## Verification
 
 - `javac --release 8` succeeds.
-- Full JVM suite: 259 passed, 0 failed.
+- Full JVM suite: 276 passed, 0 failed.
 - Rockwrestler: 47,518 of 98,304 pixels non-black; audio is zero because that ROM does not use the SPU.
 
 ## Subsystem status
@@ -47,12 +48,12 @@
 | PPU timing and frame stepping | Implemented deterministic frame stepping; cycle-accurate scanline timing unsupported |
 | Save-state serialization/reload | Implemented including derived VRAM state (version 2) |
 | Audio (SPU) | Implemented and tested deterministically (`dsAudio`, `dsPsgAudio`, `dsAudioRom`) |
-| 3D rendering | Partial: geometry FIFO, all GBATEK texture formats, non-square/repeat/flip sampling, lighting, fog, clipping and translucent sorting; toon/highlight, edge marking and anti-aliasing unsupported |
+| 3D rendering | Partial: geometry FIFO, all GBATEK texture formats, non-square/repeat/flip sampling, lighting, fog, clipping, translucent sorting and toon/highlight shading; edge marking and anti-aliasing unsupported |
 
 ## Still open
 
 - Card-ready DMA trigger and timer cascade/count-up.
 - Full BIOS HLE and IPC/PXI services for retail SDK boot.
 - Cycle-accurate DMA/timer/PPU timing.
-- Toon/highlight shading, edge marking and anti-aliasing in the 3D renderer.
+- Edge marking and anti-aliasing in the 3D renderer.
 - Rockwrestler does not drive the SPU; audio acceptance is proven by the deterministic SPU tests/ROM above, not by Rockwrestler.

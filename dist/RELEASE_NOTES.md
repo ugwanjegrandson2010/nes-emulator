@@ -1,3 +1,36 @@
+# MilliEmu 1.9 — DS 3D toon and highlight shading
+
+Released 2026-12-03.
+
+- **Package:** `emu.android` · **Android 5.0+ (API 21)** · no permissions, no network
+- **Size:** 305,794 bytes
+- **SHA-256:** `0a2ea9fbecfe7b4b208ba795a9bb260b13a8e8c83009be80ddcc5fba38876413`
+- **Signed:** v1 + v2 schemes, self-signed key `CN=MilliEmu` (committed in `keystore/`)
+
+## Shaded polygons use the real shading table
+
+The DS geometry engine can swap its lighting result for a stylised colour from a 32-entry table.
+1.9 wires that path end to end:
+
+- `0x04000380..0x040003BF` is a real 32-entry RGB555 table: halfword and word writes from either
+  core reach it and read back unchanged.
+- Polygons drawn with `POLYGON_ATTR` bits 4-5 set to 2 take their vertex colour from the table
+  entry selected by the shaded vertex's 6-bit red component, exactly as GBATEK describes.
+- `DISP3DCNT` bit 1 picks toon shading (the entry replaces the colour) or highlight shading (the
+  entry is added and clamped). Polygons in modulation or decal mode ignore the table.
+- Texturing, lighting, fog, clipping and translucent sorting from 1.8 are unchanged on top of the
+  shaded colour.
+
+## Verification
+
+`276 passed, 0 failed` with `java -cp build/classes:build/test-classes emu.test.TestRunner`,
+including four new shading checks: toon replacement, highlight addition, modulation ignoring the
+table, and the table round-tripping through the ARM9 bus. Both new shading checks were confirmed
+to fail with the renderer hook removed. Debug and signed release Gradle builds succeed.
+
+Still not modelled in the DS 3D engine: edge marking, anti-aliasing and clear-colour/clear-depth
+strips.
+
 # MilliEmu 1.5 — keyless DS decryption and a Dreamcast core
 
 Released 2026-11-30.

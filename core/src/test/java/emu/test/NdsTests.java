@@ -51,6 +51,7 @@ public final class NdsTests {
         dsPsgAudio(reporter);
         ds3dGeometry(reporter);
         ds3dAdvanced(reporter);
+        ds3dToonShading(reporter);
         dsIpcFifo(reporter);
         dsInput(reporter);
         dsSaveState(reporter);
@@ -1338,6 +1339,87 @@ public final class NdsTests {
             check(reporter, "DS 3D: translucent polygons sort back-to-front",
                     (pixel & 0x00FF0000) > (pixel & 0x000000FF),
                     Integer.toHexString(pixel));
+        }
+    }
+
+    private static void solidTriangle(NdsMachine machine, int polygonAttr, int color) {
+        fifo(machine, 0x60, 0xBFFF0000);
+        fifo(machine, 0x29, polygonAttr);
+        fifo(machine, 0x40, 0);
+        fifo(machine, 0x20, color);
+        fifo(machine, 0x23, 0xF000F000, 0xF000);
+        fifo(machine, 0x23, 0xF0001000, 0xF000);
+        fifo(machine, 0x23, 0x1000F000, 0x1000);
+        fifo(machine, 0x41, 0);
+        fifo(machine, 0x50, 0);
+    }
+
+    private static void ds3dToonShading(Reporter reporter) throws Exception {
+        // POLYGON_ATTR mode 2 selects toon/highlight shading. DISP3DCNT bit 1 = 0 is toon, where
+        // the entry picks by the 6-bit red component (red 31/31 -> entry 31) and replaces the
+        // vertex colour. A renderer without the shading table keeps the red vertex colour.
+        {
+            NdsCore core = new NdsCore();
+            core.loadRom(buildRom(idleProgram(), null));
+            NdsMachine machine = core.machine();
+            machine.bus9.write32(0x04000008, 0x00000000);
+            machine.bus9.write32(0x04000000, 0x00000008);
+            machine.bus9.write16(0x04000060, 0x0000);            // toon mode
+            machine.bus9.write16(0x04000380 + 31 * 2, 0x03E0);   // entry 31: green
+            solidTriangle(machine, (31 << 16) | (2 << 4), 0x001F); // red vertex colour
+            core.stepFrame();
+            int pixel = core.framebuffer()[10 * 256 + 10];
+            check(reporter, "DS 3D: toon shading replaces the vertex colour from the table",
+                    ((pixel >>> 8) & 0xFF) > 240 && ((pixel >>> 16) & 0xFF) < 8
+                            && (pixel & 0xFF) < 8,
+                    Integer.toHexString(pixel));
+        }
+
+        // Highlight mode adds the table entry to the lit vertex colour, so red 255 plus a blue
+        // entry stays saturated red and gains blue.
+        {
+            NdsCore core = new NdsCore();
+            core.loadRom(buildRom(idleProgram(), null));
+            NdsMachine machine = core.machine();
+            machine.bus9.write32(0x04000008, 0x00000000);
+            machine.bus9.write32(0x04000000, 0x00000008);
+            machine.bus9.write16(0x04000060, 0x0002);            // highlight mode
+            machine.bus9.write16(0x04000380 + 31 * 2, 0x7C00);   // entry 31: blue
+            solidTriangle(machine, (31 << 16) | (2 << 4), 0x001F);
+            core.stepFrame();
+            int pixel = core.framebuffer()[10 * 256 + 10];
+            check(reporter, "DS 3D: highlight shading adds the table colour",
+                    ((pixel >>> 16) & 0xFF) > 240 && (pixel & 0xFF) > 240
+                            && ((pixel >>> 8) & 0xFF) < 8,
+                    Integer.toHexString(pixel));
+        }
+
+        // Modulation (POLYGON_ATTR mode 0) ignores the table even when entries are loaded.
+        {
+            NdsCore core = new NdsCore();
+            core.loadRom(buildRom(idleProgram(), null));
+            NdsMachine machine = core.machine();
+            machine.bus9.write32(0x04000008, 0x00000000);
+            machine.bus9.write32(0x04000000, 0x00000008);
+            machine.bus9.write16(0x04000380 + 31 * 2, 0x03E0);
+            solidTriangle(machine, 31 << 16, 0x001F);
+            core.stepFrame();
+            int pixel = core.framebuffer()[10 * 256 + 10];
+            check(reporter, "DS 3D: modulation mode ignores the shading table",
+                    ((pixel >>> 16) & 0xFF) > 240 && ((pixel >>> 8) & 0xFF) < 8
+                            && (pixel & 0xFF) < 8,
+                    Integer.toHexString(pixel));
+        }
+
+        // The 32-entry table is real ARM9 memory: halfword writes read back unchanged.
+        {
+            NdsCore core = new NdsCore();
+            core.loadRom(buildRom(idleProgram(), null));
+            NdsMachine machine = core.machine();
+            machine.bus9.write16(0x04000380 + 7 * 2, 0x4210);
+            int read = machine.bus9.read16(0x04000380 + 7 * 2);
+            check(reporter, "DS 3D: shading table round-trips through the ARM9 bus",
+                    read == 0x4210, Integer.toHexString(read));
         }
     }
 

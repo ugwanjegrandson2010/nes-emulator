@@ -417,6 +417,9 @@ public final class NdsMachine {
             }
             return apu.read(offset, size);
         }
+        if (arm9 && offset >= 0x380 && offset < 0x3C0) {
+            return gpu3d.readToonTable(offset - 0x380, size);
+        }
         if (!mainEngine) {
             return readGeneric(offset, size);
         }
@@ -612,6 +615,10 @@ public final class NdsMachine {
                 return;
             }
             apu.write(offset, value, size);
+            return;
+        }
+        if (arm9 && offset >= 0x380 && offset < 0x3C0) {
+            gpu3d.writeToonTable(offset - 0x380, value, size);
             return;
         }
         if (!mainEngine) {

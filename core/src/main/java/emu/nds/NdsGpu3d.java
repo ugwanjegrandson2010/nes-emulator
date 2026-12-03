@@ -9,12 +9,13 @@ package emu.nds;
  * 10 bit, XY/XZ/YZ planes and differences), vertex colours, polygon attributes (alpha, front/back
  * surface flags), triangle/quad lists and strips, the viewport, gamma-free 15-bit colour output,
  * W-less Z depth testing, near-plane clipping, textured polygons (all eight GBATEK formats,
- * non-square sizes, repeat/clamp, flip and colour-zero transparency), basic lighting, fog and
- * deterministic translucent sorting.
+ * non-square sizes, repeat/clamp, flip and colour-zero transparency), basic lighting, fog,
+ * deterministic translucent sorting, and toon/highlight shading from the 32-entry
+ * {@code 0x04000380} table.
  *
- * <p>Not modelled: texture-coordinate transform modes, toon/highlight shading, edge marking,
- * anti-aliasing, clear-colour/clear-depth strips, and exact texture-alpha composition against the
- * 2D layers. Those limits are documented in the README.
+ * <p>Not modelled: texture-coordinate transform modes, edge marking, anti-aliasing,
+ * clear-colour/clear-depth strips, and exact texture-alpha composition against the 2D layers.
+ * Those limits are documented in the README.
  */
 public final class NdsGpu3d {
 
@@ -54,6 +55,10 @@ public final class NdsGpu3d {
     private int diffuseColor = 0x7FFF;
     private int ambientColor = 0x7FFF;
     private int lightColor = 0x7FFF;
+
+    // ------------------------------------------------------------------ toon/highlight state
+    /** 32 RGB555 entries written through {@code 0x04000380..0x040003BF}. */
+    private final int[] toonTable = new int[32];
 
     // ------------------------------------------------------------------ fog state
     private int fogColor = 0x7FFF;
@@ -135,6 +140,7 @@ public final class NdsGpu3d {
         diffuseColor = 0x7FFF;
         ambientColor = 0x7FFF;
         lightColor = 0x7FFF;
+        java.util.Arrays.fill(toonTable, 0);
         fogColor = 0x7FFF;
         fogDensity = 0;
         translucentQueue.clear();
@@ -148,6 +154,39 @@ public final class NdsGpu3d {
     /** True once at least one frame has been swapped into {@link #front}. */
     public boolean hasContent() {
         return hasContent;
+    }
+
+    // ------------------------------------------------------------------ toon/highlight table
+
+    /**
+     * Writes part of the 32-entry shading table at {@code 0x04000380}. Unlike the geometry FIFO
+     * this is a plain halfword range, so {@code byteOffset} and {@code size} are honoured exactly.
+     */
+    public void writeToonTable(int byteOffset, int value, int size) {
+        for (int i = 0; i < size; i++) {
+            int index = byteOffset + i;
+            if (index < 0 || index >= 0x40) {
+                continue;
+            }
+            int shift = (index & 1) * 8;
+            int mask = 0xFF << shift;
+            int entry = index >> 1;
+            toonTable[entry] = (toonTable[entry] & ~mask) | (((value >>> (8 * i)) & 0xFF) << shift);
+        }
+    }
+
+    public int readToonTable(int byteOffset, int size) {
+        int result = 0;
+        for (int i = 0; i < size; i++) {
+            int index = byteOffset + i;
+            int value = 0;
+            if (index >= 0 && index < 0x40) {
+                int shift = (index & 1) * 8;
+                value = (toonTable[index >> 1] >>> shift) & 0xFF;
+            }
+            result |= value << (8 * i);
+        }
+        return result;
     }
 
     // ------------------------------------------------------------------ command FIFO
@@ -529,6 +568,7 @@ public final class NdsGpu3d {
         vertex.ny = normalY;
         vertex.nz = normalZ;
         vertex.color = litColor(vertexColor, normalX, normalY, normalZ);
+        applyToonShading(vertex);
         previous.x = x;
         previous.y = y;
         previous.z = z;
@@ -1070,6 +1110,37 @@ public final class NdsGpu3d {
         int g = (int) (baseG * factorG);
         int b = (int) (baseB * factorB);
         return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
+    /**
+     * Toon/highlight shading (GBATEK): POLYGON_ATTR bits 4-5 = 2 selects the shading table, and
+     * DISP3DCNT bit 1 chooses toon (0, the colour is replaced) or highlight (1, it is added).
+     * The table index is the 6-bit red component of the shaded vertex colour.
+     */
+    private void applyToonShading(Vertex vertex) {
+        if (((polygonAttr >>> 4) & 3) != 2) {
+            return;
+        }
+        int red6 = (((vertex.color >>> 16) & 0xFF) * 63) / 255;
+        int entry = toonTable[red6 >> 1] & 0x7FFF;
+        int red = (entry & 0x1F) << 3;
+        int green = ((entry >>> 5) & 0x1F) << 3;
+        int blue = ((entry >>> 10) & 0x1F) << 3;
+        red |= red >>> 5;
+        green |= green >>> 5;
+        blue |= blue >>> 5;
+
+        if ((machine.ppu.main.read16(0x60) & 0x0002) == 0) {
+            vertex.color = 0xFF000000 | (red << 16) | (green << 8) | blue;
+            return;
+        }
+        int baseRed = (vertex.color >>> 16) & 0xFF;
+        int baseGreen = (vertex.color >>> 8) & 0xFF;
+        int baseBlue = vertex.color & 0xFF;
+        baseRed = Math.min(255, baseRed + red);
+        baseGreen = Math.min(255, baseGreen + green);
+        baseBlue = Math.min(255, baseBlue + blue);
+        vertex.color = 0xFF000000 | (baseRed << 16) | (baseGreen << 8) | baseBlue;
     }
 
     private int fogColor15ToArgb() {
