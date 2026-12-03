@@ -115,6 +115,30 @@ public final class NdsCpu {
         return cpsr & FLAG_MASK;
     }
 
+    /**
+     * GBATEK SWI 00h "SoftReset" as the BIOS performs it: zero R0-R12 and the SVC/IRQ bank
+     * shadows, reinitialise the three stack pointers, enter system mode and branch to
+     * {@code returnAddress} without returning to the caller. Only the core that executed the SWI
+     * is touched; the other CPU and all memory outside the caller's 200h-byte system area (which
+     * the machine clears) keep running.
+     */
+    public void softReset(int spSvc, int spIrq, int spSys, int returnAddress) {
+        switchMode(MODE_SYS);
+        r13Bank[SVC_SLOT] = spSvc;
+        r13Bank[IRQ_SLOT] = spIrq;
+        r14Bank[SVC_SLOT] = 0;
+        r14Bank[IRQ_SLOT] = 0;
+        spsrBank[SVC_SLOT] = 0;
+        spsrBank[IRQ_SLOT] = 0;
+        java.util.Arrays.fill(r, 0);
+        r[13] = spSys;
+        r[14] = returnAddress;
+        cpsr = (cpsr & ~(FLAG_MASK | FLAG_T)) | MODE_SYS | (returnAddress & 1);
+        r[15] = returnAddress & ~1;
+        halted = false;
+        pcWritten = true;
+    }
+
     public boolean thumb() {
         return (cpsr & FLAG_T) != 0;
     }

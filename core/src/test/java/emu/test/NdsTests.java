@@ -55,6 +55,7 @@ public final class NdsTests {
         ds3dEdges(reporter);
         dsIpcFifo(reporter);
         dsInput(reporter);
+        dsSoftReset(reporter);
         dsSaveState(reporter);
     }
 
@@ -647,6 +648,38 @@ public final class NdsTests {
         target[offset + 1] = (byte) (value >> 8);
         target[offset + 2] = (byte) (value >> 16);
         target[offset + 3] = (byte) (value >> 24);
+    }
+
+    /**
+     * SWI 00h is the BIOS SoftReset, not a console reset (GBATEK): it must jump to the address
+     * the program stored at 027FFE24h, zero the caller's registers, and leave main RAM alone.
+     */
+    private static void dsSoftReset(Reporter reporter) throws Exception {
+        byte[] rom = buildRom(new Asm().w(mov(0, 0x55), swiCall(0x00)).w(0xEAFFFFFE), null);
+        NdsCore core = new NdsCore();
+        core.loadRom(rom);
+        NdsMachine machine = core.machine();
+        machine.bus9.write32(0x02000200, 0xEAFFFFFE);   // branch-to-self landing pad
+        machine.bus9.write32(0x02000000, 0x11223344);   // marker that must survive
+        machine.bus9.write32(0x027FFE24, 0x02000200);   // ARM9 return slot
+        long start = System.currentTimeMillis();
+        core.stepFrame();
+        long elapsed = System.currentTimeMillis() - start;
+        NdsCpu cpu = machine.cpu9;
+        check(reporter, "DS SWI 00h jumps to the address stored at 027FFE24h",
+                cpu.r[15] == 0x02000200, "pc=" + Integer.toHexString(cpu.r[15]));
+        check(reporter, "DS SWI 00h clears R0-R12 and enters system mode",
+                cpu.r[0] == 0 && cpu.r[1] == 0 && (cpu.cpsr & NdsCpu.FLAG_MASK) == NdsCpu.MODE_SYS,
+                "r0=" + cpu.r[0] + " mode=" + (cpu.cpsr & 0x1F));
+        check(reporter, "DS SWI 00h points the system stack at DTCM+3EC0h",
+                cpu.r[13] == machine.bus9.dtcmBase() + 0x3EC0,
+                Integer.toHexString(cpu.r[13]));
+        check(reporter, "DS SWI 00h leaves main RAM untouched",
+                machine.bus9.read32(0x02000000) == 0x11223344,
+                Integer.toHexString(machine.bus9.read32(0x02000000)));
+        check(reporter, "DS SWI 00h clears its 200h-byte system area",
+                machine.bus9.read32(machine.bus9.dtcmBase() + 0x3E00) == 0, "");
+        check(reporter, "DS SWI 00h does not stall the frame", elapsed < 2000, elapsed + " ms");
     }
 
     private static void dsCartridgeHeader(Reporter reporter) throws Exception {

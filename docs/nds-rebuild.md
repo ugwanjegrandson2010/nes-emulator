@@ -26,11 +26,14 @@
 - Added the 32-entry toon/highlight shading table at `0x04000380..0x040003BF`, routed through `NdsMachine.readIo`/`writeIo`, with `DISP3DCNT` bit 1 choosing toon or highlight for `POLYGON_ATTR` mode 2.
 - Added the eight edge colours at `0x04000330..0x0400033F` as real ARM9 registers, a per-pixel polygon-ID buffer, depth/neighbour edge detection and the per-frame edge pass. `DISP3DCNT` bit 5 enables edge marking and bit 4 enables edge-only anti-aliasing; edge colour blends at 31/31 alpha, or 16/31 when AA is on.
 - Re-ran the full suite and the Rockwrestler headless target.
+- Interpreted `SWI 00h` as GBATEK's SoftReset instead of `reset()`: clear the caller's 200h-byte system area, reinitialise `sp_svc`/`sp_irq`/`sp_sys`, zero R0-R12 and the bank shadows, enter system mode, set ARM9 CP15 to `0x12078`, and branch to `[027FFE24h]` (ARM9) or `[027FFE34h]` (ARM7). Resetting the whole machine from inside a CPU step wiped main RAM on every call and turned a cartridge that calls SWI 00h in a loop into a multi-minute frame.
 
 ## Verification
 
 - `javac --release 8` succeeds.
-- Full JVM suite: 280 passed, 0 failed.
+- Full JVM suite: 294 passed, 0 failed.
+- Cross-core sweep (`tools/CoreSweep.java`): 560 cases over all fourteen extensions, 340 images executed, 0 bugs.
+- DS `SWI 00h` SoftReset verified against GBATEK: jumps to `027FFE24h`, clears R0-R12, enters system mode, sets `SP` to DTCM+3EC0h, leaves main RAM and the ARM7 untouched, and completes a frame in milliseconds.
 - Rockwrestler: 47,518 of 98,304 pixels non-black; audio is zero because that ROM does not use the SPU.
 
 ## Subsystem status
@@ -44,7 +47,7 @@
 | DMA channels and triggers | Implemented (immediate, VBlank, HBlank; card-ready not implemented) |
 | Timers | Implemented (4 channels per CPU, prescalers; cascade/count-up unsupported) |
 | IPC/FIFO endpoints | Implemented (ARM9/ARM7 FIFOs, IPCSYNC) |
-| BIOS/HLE | Partial: math coprocessor implemented; SWI HLE and retail boot services unsupported |
+| BIOS/HLE | Partial: math coprocessor, `SWI 00h` SoftReset, Halt/IntrWait, CpuSet/CpuFastSet and the decompressors implemented; retail boot services unsupported |
 | Input mapping | Implemented (button matrix via `setButtons`) |
 | PPU timing and frame stepping | Implemented deterministic frame stepping; cycle-accurate scanline timing unsupported |
 | Save-state serialization/reload | Implemented including derived VRAM state (version 2) |

@@ -11,6 +11,8 @@ import emu.gb.GbCore;
 import emu.gb.GbMachine;
 import emu.gb.GbPpu;
 import emu.gba.GbaCore;
+import emu.gba.GbaMachine;
+import emu.nds.NdsCpu;
 import emu.nes.Apu;
 import emu.nes.Cartridge;
 import emu.nes.Cpu6502;
@@ -89,6 +91,7 @@ public final class TestRunner {
         });
 
         gbaMode5Pages();
+        gbaSoftReset();
         gbaSaveStateRoundTrip();
         snesSaveStateRoundTrip();
 
@@ -1167,6 +1170,42 @@ public final class TestRunner {
                 core.framebuffer()[lastScreenPixel] == 0xFF00F800
                 && core.framebuffer()[lastScreenPixel + 1] == 0xFF0000F8
                 && core.framebuffer()[128 * core.width()] == 0xFF0000F8);
+    }
+
+    /**
+     * SWI 00h SoftReset (GBATEK): clear the 200h-byte system area, reinitialise the stacks and
+     * branch to the address the flag byte at 03007FFAh selects. Main RAM must survive.
+     */
+    private static void gbaSoftReset() throws IOException {
+        GbaCore core = new GbaCore();
+        core.loadRom(gbaLoopRom());
+        GbaMachine machine = core.machine();
+        machine.write32(0x02000010, 0xEF000000);      // SWI 00h
+        machine.write32(0x02000000, 0x11223344);      // EWRAM marker that must survive
+        machine.write8(0x03007E00, 0x5A);             // inside the cleared system area
+        machine.write8(0x03007FFA, 0x00);             // flag: return to the ROM entry
+        NdsCpu cpu = machine.cpu();
+        cpu.r[15] = 0x02000010;
+        cpu.cpsr = (cpu.cpsr & ~NdsCpu.FLAG_MASK) | NdsCpu.MODE_SVC;
+        cpu.step();
+        check("GBA SWI 00h returns to the ROM entry when the flag byte is zero",
+                cpu.r[15] == 0x08000000, Integer.toHexString(cpu.r[15]));
+        check("GBA SWI 00h clears the 200h-byte system area and its registers",
+                machine.read8(0x03007E00) == 0 && cpu.r[0] == 0
+                        && (cpu.cpsr & NdsCpu.FLAG_MASK) == NdsCpu.MODE_SYS,
+                "r0=" + cpu.r[0] + " mode=" + (cpu.cpsr & 0x1F));
+        check("GBA SWI 00h leaves main RAM untouched",
+                machine.read32(0x02000000) == 0x11223344,
+                Integer.toHexString(machine.read32(0x02000000)));
+        check("GBA SWI 00h initialises the three stack pointers",
+                cpu.r[13] == 0x03007F00, Integer.toHexString(cpu.r[13]));
+
+        machine.write8(0x03007FFA, 0x01);             // flag: return to RAM
+        cpu.r[15] = 0x02000010;
+        cpu.cpsr = (cpu.cpsr & ~NdsCpu.FLAG_MASK) | NdsCpu.MODE_SVC;
+        cpu.step();
+        check("GBA SWI 00h returns to 02000000h when the flag byte is non-zero",
+                cpu.r[15] == 0x02000000, Integer.toHexString(cpu.r[15]));
     }
 
     private static void gbaSaveStateRoundTrip() throws IOException {

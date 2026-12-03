@@ -899,9 +899,29 @@ public final class NdsMachine {
     /** Executes a BIOS software interrupt in place of the (absent) BIOS. */
     public void biosCall(NdsCpu cpu, int comment) {
         switch (comment) {
-            case 0x00:
-                reset();
+            case 0x00: {
+                /*
+                 * SoftReset (GBATEK). It is not a console reset: clear the caller's 200h-byte
+                 * system area, reinitialise its stack pointers and jump to the address the
+                 * program stored at 027FFE24h (ARM9) or 027FFE34h (ARM7). Restarting the whole
+                 * machine here would wipe main RAM from inside a CPU step and would let a
+                 * cartridge that calls SWI 00h in a loop stall the frame for minutes.
+                 */
+                NdsBus bus = cpu.arm9 ? bus9 : bus7;
+                int area = cpu.arm9 ? bus9.dtcmBase() + 0x3E00 : 0x0380FE00;
+                for (int i = 0; i < 0x200; i++) {
+                    bus.write8(area + i, 0);
+                }
+                int spSvc = cpu.arm9 ? bus9.dtcmBase() + 0x3FC0 : 0x0380FFDC;
+                int spIrq = cpu.arm9 ? bus9.dtcmBase() + 0x3FA0 : 0x0380FFB0;
+                int spSys = cpu.arm9 ? bus9.dtcmBase() + 0x3EC0 : 0x0380FF00;
+                int returnAddress = bus.read32(cpu.arm9 ? 0x027FFE24 : 0x027FFE34);
+                if (cpu.arm9) {
+                    bus9.softResetCp15();
+                }
+                cpu.softReset(spSvc, spIrq, spSys, returnAddress);
                 break;
+            }
             case 0x04:
                 cpu.halted = true;
                 break;

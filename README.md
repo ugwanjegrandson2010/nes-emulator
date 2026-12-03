@@ -29,11 +29,11 @@ cannot read are handed to an installed Flycast app instead. MilliEmu does not em
 ## Install it without building anything
 
 Download the signed APK from the [Releases page](https://github.com/ugwanjegrandson2010/nes-emulator/releases/latest) —
-`MilliEmu-2.0.apk`, ~307 KB, Android 5.0+ — copy it to your phone, tap it, allow
+`MilliEmu-2.1.apk`, ~300 KB, Android 5.0+ — copy it to your phone, tap it, allow
 "install unknown apps" for your file manager, and open it. No JDK, SDK, Gradle or Android Studio
 required.
 
-**Warning:** The `2.0` APK uses a public signing key committed in `keystore/`. A matching
+**Warning:** The `2.1` APK uses a public signing key committed in `keystore/`. A matching
 signature does not prove an APK came from this project. Use the linked release page, not a
 third-party mirror.
 
@@ -495,6 +495,19 @@ non-black, which is how the Rockwrestler run above was measured.
 
 `tools/GbSuite.java` runs several Game Boy ROMs and tiles their final frames into one contact
 sheet (`artifacts/gb-suite.png` is that sheet for the test suite).
+
+`tools/CoreSweep.java` is the cross-core debug sweep. It opens every registered extension through
+`CoreRegistry` and feeds it real test ROMs, truncations, header-less blobs and byte-mutated images,
+then asserts the invariants the app depends on: a bad image is rejected with `IOException` (never a
+JVM fault), a loaded image never throws or hangs a frame, two fresh runs of the same image produce
+identical video and audio, `reset()` replays like a fresh load, opening a second ROM leaks no state
+from the first, and save-state replay is byte-exact. It found the Pokémon Mini CPU-fault crash and
+the DS/GBA `SWI 00h` runaway described in `dist/RELEASE_NOTES.md`.
+
+```bash
+javac -cp build/classes -d /tmp tools/CoreSweep.java
+java -Xss4m -cp build/classes:/tmp CoreSweep
+```
 
 ## Architecture
 

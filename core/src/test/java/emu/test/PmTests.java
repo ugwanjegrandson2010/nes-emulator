@@ -53,6 +53,7 @@ public final class PmTests {
         keypadMapping(reporter);
         keypadReadByProgram(reporter);
         saveStateRoundTrip(reporter);
+        faultFreezesMachine(reporter);
         idleLoopTerminates(reporter);
         undefinedOpcodesThrow(reporter);
         minHeaderRom(reporter);
@@ -622,6 +623,38 @@ public final class PmTests {
                 && elapsed < 5000;
         check(reporter, "PM frame loop: a jmp $ idle loop terminates on the cycle budget", ok,
                 "frames=" + core.machine().frameCount() + " in " + elapsed + " ms");
+    }
+
+    private static void faultFreezesMachine(Reporter reporter) throws Exception {
+        // 0xFE is the S1C88 CRASH opcode. A cartridge that executes it must stop this core, not
+        // throw out of stepFrame() and take the host's emulation thread down with it.
+        byte[] program = new byte[0x100];
+        program[0] = (byte) 0xFE;
+        PmCore core = new PmCore();
+        PmMachine machine = null;
+        try {
+            core.loadRom(program);
+            machine = core.machine();
+            core.stepFrame();
+            core.stepFrame();
+        } catch (RuntimeException e) {
+            check(reporter, "PM fault: an unsupported opcode freezes the core instead of throwing",
+                    false, String.valueOf(e));
+            return;
+        }
+        String reason = machine.faultReason();
+        check(reporter, "PM fault: the reason names the opcode and the frame",
+                reason != null && reason.contains("0xfe") && reason.contains("frame 0")
+                        && machine.frameCount() == 1,
+                reason + " frames=" + machine.frameCount());
+        core.stepFrame();
+        check(reporter, "PM fault: a frozen machine keeps serving frames without advancing",
+                machine.frameCount() == 1 && machine.faultReason() != null,
+                "frames=" + machine.frameCount());
+        core.reset();
+        check(reporter, "PM fault: reset clears the fault and restarts the frame counter",
+                machine.faultReason() == null && machine.frameCount() == 0,
+                String.valueOf(machine.faultReason()));
     }
 
     private static void undefinedOpcodesThrow(Reporter reporter) {

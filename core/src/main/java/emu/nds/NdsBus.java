@@ -427,6 +427,11 @@ public final class NdsBus implements NdsCpu.Bus {
         return dtcmBase;
     }
 
+    /** SWI 00h (SoftReset) leaves the ARM9 CP15 control register at the BIOS value 0x12078. */
+    public void softResetCp15() {
+        cp15Control = 0x12078;
+    }
+
     public int itcmBase() {
         return itcmBase;
     }

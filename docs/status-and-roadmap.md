@@ -2,9 +2,10 @@
 
 ## Verification status (this pass)
 
-- Verified the DS 3D edge-marking and anti-aliasing pass on `main`.
+- Ran the cross-core debug sweep (`tools/CoreSweep.java`) over all fourteen registered extensions: **560 cases, 340 images executed, 220 rejected cleanly, 0 bugs**.
+- Three defects were found and fixed: the Pokémon Mini core threw out of `stepFrame()` on an unsupported opcode, and both DS and GBA implemented `SWI 00h` as a full machine reset, which stalled frames for minutes when a cartridge called it in a loop.
 - Java 8 compile succeeded for core sources and tests.
-- Full JVM suite passed: **280 passed, 0 failed** (includes 18 DS 3D checks); the three behaviour checks fail with the edge pass disabled.
+- Full JVM suite passed: **294 passed, 0 failed** (13 new checks for the fixes above).
 - Gradle debug and release builds succeeded.
 
 ## Current state
@@ -57,7 +58,20 @@ Acceptance criteria:
 - New deterministic tests cover boundary outline, edge-alpha blending, AA-only softening and edge-colour bus readback; every older test stays green.
 - Full JVM suite remains 0 failures, both Gradle assembles succeed, and the signed 2.0 APK ships in `dist/`.
 
+## Shipped milestone (v2.1)
+
+Goal: deep-debug every core end to end, with no commercial ROMs and no unverified claims.
+
+Acceptance criteria:
+
+- A repeatable sweep loads every registered extension through `CoreRegistry` with real test ROMs, truncations, header-less blobs and byte-mutated images.
+- Invariants enforced: `loadRom(null)` and unusable images raise `IOException` (never a JVM fault); a loaded image never throws or hangs a frame; two fresh runs of one image produce identical video and audio; `reset()` replays like a fresh load; opening a second ROM leaks no state; save-state replay is byte-exact; a truncated save state is refused.
+- Pokémon Mini: an unsupported S1C88 opcode freezes the core and records `faultReason()` instead of throwing out of `stepFrame()` and tearing down the host frame loop.
+- DS and GBA `SWI 00h`: implemented per GBATEK (clear the caller's 200h-byte system area, reinitialise its three stack pointers, enter system mode, branch to the stored return address, ARM9 CP15 = `0x12078`) instead of resetting the whole machine.
+- New deterministic tests cover both fixes plus the PM freeze/reset behaviour; every older test stays green.
+- Full JVM suite remains 0 failures, both Gradle assembles succeed, and the signed 2.1 APK ships in `dist/`.
+
 ## Later milestones
 
-- v2.1: clear-colour/clear-depth strips in DS 3D; GBA and SNES audio; expanded save states; better UI polish.
-- v2.2: hardware-accelerated rendering investigation, broader core compatibility, CI/release automation.
+- v2.2: clear-colour/clear-depth strips in DS 3D; GBA and SNES audio; expanded save states; better UI polish.
+- v2.3: hardware-accelerated rendering investigation, broader core compatibility, CI/release automation.

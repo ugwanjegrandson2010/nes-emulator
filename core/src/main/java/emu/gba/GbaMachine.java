@@ -714,6 +714,21 @@ public final class GbaMachine implements NdsCpu.Bus {
 
     // ---------------------------------------------------------------- BIOS calls
 
+    /**
+     * SWI 00h SoftReset (GBATEK): clears the 200h-byte system area at 03007E00h, points the three
+     * stack pointers at their documented values, zeroes the caller-saved registers and branches
+     * to the address the flag byte at 03007FFAh selects (00h = ROM, anything else = RAM). It is
+     * not a console reset: main RAM, video memory and the PPU keep their contents.
+     */
+    private void softReset(NdsCpu core) {
+        int flag = iwram[0x7FFA] & 0xFF;
+        int returnAddress = flag == 0 ? 0x08000000 : 0x02000000;
+        for (int i = 0; i < 0x200; i++) {
+            iwram[(0x7E00 + i) & 0x7FFF] = 0;
+        }
+        core.softReset(0x03007FE0, 0x03007FA0, 0x03007F00, returnAddress);
+    }
+
     @Override
     public void swi(NdsCpu core, int comment) {
         int r0 = core.r[0];
@@ -721,7 +736,7 @@ public final class GbaMachine implements NdsCpu.Bus {
         int r2 = core.r[2];
         switch (comment) {
             case 0x00:  // SoftReset
-                reset();
+                softReset(core);
                 return;
             case 0x01:  // RegisterRamReset
                 if ((r0 & 1) != 0) {

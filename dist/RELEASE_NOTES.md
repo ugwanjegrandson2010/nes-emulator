@@ -1,3 +1,41 @@
+# MilliEmu 2.1 — deep debug across every core
+
+Released 2026-12-03.
+
+- **Package:** `emu.android` · **Android 5.0+ (API 21)** · no permissions, no network
+- **Size:** 307,120 bytes
+- **SHA-256:** `495e33c48724b16e59baf459d85dc5561ad0ef4c8165416cdd01be9ec1dc7f7f`
+- **Signed:** v1 + v2 schemes, self-signed key `CN=MilliEmu` (committed in `keystore/`)
+
+## Three bugs found by testing every core at once
+
+A new harness, `tools/CoreSweep.java`, opens all fourteen registered extensions the way the app
+does and throws real test ROMs, truncations, header-less blobs and byte-mutated images at them. It
+checks the invariants the app silently relies on: bad images raise `IOException` and never a JVM
+fault, a loaded image never throws or hangs a frame, two fresh runs produce identical video and
+audio, `reset()` replays like a fresh load, opening a second ROM leaks no state, save-state replay
+is byte-exact, and a truncated save state is refused.
+
+It ran 560 cases (340 images actually executed) and surfaced three real defects:
+
+- **Pokémon Mini could take the whole session down.** A `.min` cartridge that hit an unsupported
+  S1C88 opcode threw `IllegalStateException` out of `stepFrame()`, which the Android frame loop
+  treats as fatal. The core now freezes with a recorded `faultReason()`, exactly like the Virtual
+  Boy core already did.
+- **DS `SWI 00h` reset the entire machine.** GBATEK defines it as SoftReset: clear the caller's
+  200h-byte system area, reinitialise its stack pointers, and jump to the return address the
+  program stored at `027FFE24h`/`027FFE34h`. The core called `reset()`, wiping main RAM from inside
+  a CPU step — a cartridge calling it in a loop turned one frame into minutes of work.
+- **GBA `SWI 00h` had the same defect** and now follows GBATEK too: clear `03007E00h..03007FFFh`,
+  set the three stack pointers, and branch to the ROM or RAM entry the flag byte at `03007FFAh`
+  selects, with main RAM and video memory intact.
+
+Thirteen new deterministic checks cover the fixes; the suite is now 294 checks with 0 failures, and
+both Gradle assembles pass. No commercial ROMs were used or downloaded: the sweep runs the
+self-checking test ROMs already in the repository plus generated images.
+
+---
+
 # MilliEmu 2.0 — DS 3D edge marking and anti-aliasing
 
 Released 2026-12-03.

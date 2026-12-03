@@ -84,6 +84,7 @@ public final class PmMachine implements PmCpu.Bus {
     private int buttons;
     private int keypad = 0xFF;
     private long frameCount;
+    private String faultReason;
 
     private static final int[] TIMER_CTRL_A = {0x30, 0x38, 0x48};
     private static final int[] TIMER_SCALE = {0x18, 0x1A, 0x1C};
@@ -176,6 +177,7 @@ public final class PmMachine implements PmCpu.Bus {
         buttons = 0;
         keypad = 0xFF;
         frameCount = 0;
+        faultReason = null;
         lastPivotValue = 0xFFFF;
         ppu.reset();
         cpu.reset(0x0000);
@@ -183,6 +185,15 @@ public final class PmMachine implements PmCpu.Bus {
 
     public long frameCount() {
         return frameCount;
+    }
+
+    /**
+     * Reason the CPU stopped (unsupported opcode, bad address), or null while it is still running.
+     * A cartridge the core cannot finish must freeze the picture, not tear down the host's
+     * emulation thread: the app only sees a stopped machine, exactly like {@code VbMachine}.
+     */
+    public String faultReason() {
+        return faultReason;
     }
 
     public int romLength() {
@@ -244,6 +255,10 @@ public final class PmMachine implements PmCpu.Bus {
      * game waiting for a key press costs nothing.
      */
     public void stepFrame() {
+        if (faultReason != null) {
+            ppu.render();
+            return;
+        }
         int budget = CYCLES_PER_FRAME;
         while (budget > 0) {
             if (cpu.isHalted()) {
@@ -255,8 +270,10 @@ public final class PmMachine implements PmCpu.Bus {
             try {
                 cycles = cpu.step();
             } catch (IOException e) {
-                throw new IllegalStateException("CPU fault at frame " + frameCount + ": "
-                        + e.getMessage(), e);
+                // Report through the machine, not through an exception: a cartridge that hits an
+                // unsupported instruction must freeze this core, not stop the host's frame loop.
+                faultReason = "frame " + frameCount + ": " + e.getMessage();
+                break;
             }
             if (cycles < 1) {
                 cycles = 1;
@@ -772,6 +789,9 @@ public final class PmMachine implements PmCpu.Bus {
         keypad = in.readInt();
         frameCount = in.readLong();
         lastPivotValue = in.readInt();
+        // A restored state is a fresh start: a fault recorded by the previous program must not
+        // keep the restored machine frozen.
+        faultReason = null;
         ppu.render();
     }
 }
